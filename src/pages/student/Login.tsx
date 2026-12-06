@@ -28,8 +28,15 @@ export default function StudentLogin() {
     const urlError = searchParams.get('error')
     if (urlError) {
       setError(urlError)
+      return
     }
-  }, [searchParams])
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        navigate('/auth/callback', { replace: true })
+      }
+    })
+  }, [searchParams, navigate])
 
   // Mouse parallax for astronaut
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 })

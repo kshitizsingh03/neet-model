@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { supabase } from '@/lib/supabase'
+import { supabase, INITIAL_AUTH_CALLBACK_URL } from '@/lib/supabase'
 import { isAdminEmail } from '@/lib/constants'
 import { Loader2, User } from 'lucide-react'
 
@@ -92,9 +92,13 @@ export default function AuthCallback() {
 
     const processSession = async () => {
       try {
-        // Surface any OAuth provider error returned in query or hash
-        const searchParams = new URLSearchParams(window.location.search)
-        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+        // Surface any OAuth provider error returned in query or hash (live or captured at boot)
+        const searchParams = new URLSearchParams(
+          window.location.search || INITIAL_AUTH_CALLBACK_URL.search
+        )
+        const hashStr = (window.location.hash || INITIAL_AUTH_CALLBACK_URL.hash).replace(/^#/, '')
+        const hashParams = new URLSearchParams(hashStr)
+
         const oauthErrorDesc =
           searchParams.get('error_description') ||
           hashParams.get('error_description') ||
@@ -114,8 +118,10 @@ export default function AuthCallback() {
         })
         subscription = authListener.data.subscription
 
-        // If PKCE code is present, exchange it explicitly if session isn't already ready
         const code = searchParams.get('code')
+        const accessToken = hashParams.get('access_token')
+        const refreshToken = hashParams.get('refresh_token')
+
         const { data: { session }, error: sessionError } = await supabase.auth.getSession()
 
         if (sessionError) {
@@ -127,6 +133,7 @@ export default function AuthCallback() {
           return
         }
 
+        // Fallback 1: explicit PKCE exchange if code is present
         if (code && !handled) {
           const { data: exchangeData, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code)
           if (exchangeData?.session?.user && !handled) {
@@ -134,7 +141,6 @@ export default function AuthCallback() {
             return
           }
           if (exchangeError && !handled) {
-            // detectSessionInUrl may have already consumed the code; wait briefly for onAuthStateChange
             const { data: retrySession } = await supabase.auth.getSession()
             if (retrySession.session?.user) {
               await handleUserSession(retrySession.session.user)
@@ -146,10 +152,33 @@ export default function AuthCallback() {
           }
         }
 
+        // Fallback 2: explicit setSession if implicit tokens were present in initial hash
+        if (accessToken && refreshToken && !handled) {
+          const { data: setData, error: setErr } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          })
+          if (setData?.session?.user && !handled) {
+            await handleUserSession(setData.session.user)
+            return
+          }
+          if (setErr && !handled) {
+            throw setErr
+          }
+        }
+
+        // If callback loaded with neither code nor tokens, fail fast with clear reason
+        if (!code && !accessToken && !handled) {
+          redirectWithError(
+            'No OAuth code or token returned to /auth/callback. Check Supabase Redirect URLs & Google OAuth settings.'
+          )
+          return
+        }
+
         timer = setTimeout(() => {
           if (isMounted && !handled) {
             subscription?.unsubscribe()
-            redirectWithError('Authentication session not found. Please try again.')
+            redirectWithError('Authentication timed out while verifying session. Please try again.')
           }
         }, 8000)
       } catch (err: any) {

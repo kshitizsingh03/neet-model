@@ -21,6 +21,16 @@ function sanitizeUrl(url: string | undefined): string {
 const supabaseUrl = sanitizeUrl(rawUrl)
 const supabaseAnonKey = rawKey?.trim() || PLACEHOLDER_SUPABASE_ANON_KEY
 
+// Capture initial URL search/hash params before GoTrueClient clears window.location.hash
+export const INITIAL_AUTH_CALLBACK_URL =
+  typeof window !== 'undefined'
+    ? {
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+      }
+    : { pathname: '', search: '', hash: '' }
+
 export const supabase = createSupabaseClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     detectSessionInUrl: true,
