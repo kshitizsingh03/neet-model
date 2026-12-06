@@ -1395,7 +1395,7 @@ export default function StudentDashboard() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Official Announcements</h2>
-                  <p className="text-xs md:text-sm text-[#222222]/60 mt-1">Updates from SkillFlow Instructors — React &amp; copy shared links</p>
+                  <p className="text-xs md:text-sm text-[#222222]/60 mt-1">Updates from NEET Preparation Instructors — React &amp; copy shared links</p>
                 </div>
                 {communityMessages.length > 0 && (
                   <span className="px-3 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-[11px] font-bold shrink-0">
@@ -1494,7 +1494,7 @@ export default function StudentDashboard() {
                     {(profile?.name || 'S')[0].toUpperCase()}
                   </div>
                   <div>
-                    <h4 className="text-lg font-bold text-[#0A0A0A]">{profile?.name || 'SkillFlow Student'}</h4>
+                    <h4 className="text-lg font-bold text-[#0A0A0A]">{profile?.name || 'NEET Preparation Student'}</h4>
                     <span className="-rotate-2 inline-block mt-1 text-[10px] font-bold uppercase tracking-wider text-white bg-[#454ADE] px-3 py-0.5 rounded-full">
                       {profile?.role || 'student'}
                     </span>

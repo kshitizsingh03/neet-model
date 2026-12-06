@@ -421,7 +421,7 @@ export default function StudentLogin() {
 
       {/* Footer */}
       <div className="relative z-10 text-[11px] text-neutral-500 text-center mt-6">
-        SkillFlow Learning Platform &copy; 2026
+        NEET Preparation &copy; 2026
       </div>
     </div>
   )

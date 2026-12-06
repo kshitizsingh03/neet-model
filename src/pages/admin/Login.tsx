@@ -341,7 +341,7 @@ export default function AdminLogin() {
 
       {/* Footer */}
       <div className="relative z-10 text-[11px] text-neutral-500 text-center mt-6">
-        SkillFlow Learning Platform &copy; 2026 • Secure Admin System
+        NEET Preparation &copy; 2026 • Secure Admin System
       </div>
     </div>
   )

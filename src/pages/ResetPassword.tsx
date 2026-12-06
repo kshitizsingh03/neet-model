@@ -91,7 +91,7 @@ export default function ResetPassword() {
           </div>
           <h1 className="text-2xl font-bold font-['Space_Grotesk'] text-white">Set New Password</h1>
           <p className="text-xs text-neutral-400 leading-relaxed">
-            Enter a new password for your SkillFlow account.
+            Enter a new password for your NEET Preparation account.
           </p>
         </div>
 

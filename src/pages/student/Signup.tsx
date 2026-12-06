@@ -365,7 +365,7 @@ export default function StudentSignup() {
           </h1>
           <p className="text-xs sm:text-sm text-neutral-400 mb-6 text-center">
             {step === 'signup'
-              ? 'Create your SkillFlow student account'
+              ? 'Create your NEET Preparation student account'
               : `Enter the verification code sent to ${form.email}`}
           </p>
 
@@ -682,7 +682,7 @@ export default function StudentSignup() {
 
       {/* Footer */}
       <div className="relative z-10 text-[11px] text-neutral-500 text-center mt-6">
-        SkillFlow Learning Platform &copy; 2026
+        NEET Preparation &copy; 2026
       </div>
     </div>
   )

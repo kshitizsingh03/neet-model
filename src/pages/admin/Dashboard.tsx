@@ -625,7 +625,7 @@ export default function AdminDashboard() {
           </div>
           <div>
             <span className="text-[10px] md:text-[11px] font-bold tracking-widest uppercase text-[#454ADE] block">
-              SkillFlow Authority
+              NEET Preparation
             </span>
             <h1 className="text-base md:text-lg font-bold font-['Space_Grotesk'] text-[#0A0A0A] leading-tight">
               Admin Portal

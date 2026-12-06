@@ -45,7 +45,7 @@ export function CommunityMessageCard({
   message,
   createdAt,
   bgClass = 'bg-[#454ADE]/15',
-  senderLabel = 'SkillFlow Admin',
+  senderLabel = 'NEET Preparation Admin',
   isNew = false,
   reactions = [],
   canReact = true,
