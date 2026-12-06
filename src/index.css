@@ -1,0 +1,164 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme inline {
+  --color-destructive-foreground: var(--destructive-foreground);
+}
+
+:root {
+  --radius: 1rem;
+  --accent: oklch(0.89 0 0);
+  --destructive-foreground: oklch(0.985 0 0);
+}
+
+.dark {
+  --background: oklch(0.125 0 0);
+  --accent: oklch(0.229 0 0);
+  --destructive-foreground: oklch(0.985 0 0);
+}
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-bai: 'Bai Jamjuree', sans-serif;
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+    --card: 222.2 84% 6.9%;
+    --card-foreground: 210 40% 98%;
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 217.2 91.2% 59.8%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 224.3 76.3% 48%;
+    --radius: 0.5rem;
+  }
+}
+
+@theme {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+}
+
+@keyframes fadeOutLabel {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(0.5rem) scale(0.95);
+  }
+}
+
+.animate-fadeOut {
+  animation: fadeOutLabel 2.5s ease-in-out forwards;
+}
+
+@keyframes skillflowSnowFall {
+  0% {
+    transform: translate3d(0, -8vh, 0) scale(0.9) rotate(0deg);
+    opacity: 0;
+  }
+  8% {
+    opacity: var(--snow-opacity, 0.72);
+  }
+  42% {
+    transform: translate3d(var(--snow-drift, 14px), 46vh, 0) scale(1) rotate(90deg);
+    opacity: var(--snow-opacity, 0.72);
+  }
+  76% {
+    transform: translate3d(calc(var(--snow-drift, 14px) * -0.4), calc(100vh - 14px), 0) scale(1.08, 0.84) rotate(170deg);
+    opacity: var(--snow-opacity, 0.72);
+  }
+  83% {
+    transform: translate3d(calc(var(--snow-drift, 14px) * -0.2), calc(100vh - 38px), 0) scale(0.95, 1.05) rotate(195deg);
+    opacity: var(--snow-opacity, 0.72);
+  }
+  89% {
+    transform: translate3d(0px, calc(100vh - 12px), 0) scale(1.04, 0.9) rotate(215deg);
+    opacity: var(--snow-opacity, 0.75);
+  }
+  96% {
+    transform: translate3d(2px, calc(100vh - 10px), 0) scale(0.95) rotate(220deg);
+    opacity: var(--snow-opacity, 0.65);
+  }
+  100% {
+    transform: translate3d(4px, calc(100vh - 4px), 0) scale(0.4) rotate(235deg);
+    opacity: 0;
+  }
+}
+
+@keyframes skillflowSnowBank {
+  0% {
+    transform: translateY(14px) scaleY(0.35);
+    opacity: 0.25;
+  }
+  35% {
+    transform: translateY(0px) scaleY(1);
+    opacity: 0.92;
+  }
+  72% {
+    transform: translateY(0px) scaleY(1);
+    opacity: 0.88;
+  }
+  92% {
+    transform: translateY(10px) scaleY(0.45);
+    opacity: 0.22;
+  }
+  100% {
+    transform: translateY(14px) scaleY(0.35);
+    opacity: 0.25;
+  }
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+  overflow-x: hidden;
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+}
+
+/* Prevent Chrome/Safari/Edge autofill white background inside dark/glass inputs */
+input:-webkit-autofill,
+input:-webkit-autofill:hover, 
+input:-webkit-autofill:focus, 
+input:-webkit-autofill:active {
+  -webkit-background-clip: text !important;
+  -webkit-text-fill-color: #f3f4f6 !important;
+  caret-color: #ffffff !important;
+  transition: background-color 500000s ease-in-out 0s !important;
+  box-shadow: 0 0 0px 1000px rgba(16, 20, 31, 0.95) inset !important;
+}
