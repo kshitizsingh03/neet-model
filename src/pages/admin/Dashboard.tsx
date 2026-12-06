@@ -190,16 +190,16 @@ export default function AdminDashboard() {
   }, [])
 
   const handleAwardBonus = async (student: StudentWithScores, pts: number, reasonText: string) => {
-    if (!pts || pts <= 0) return showToast('error', 'Points must be greater than 0.')
-    const cleanReason = reasonText.trim() || 'Bonus Points'
+    if (!pts || pts <= 0) return showToast('error', 'Rs amount must be greater than 0.')
+    const cleanReason = reasonText.trim() || 'Bonus Rs'
     setAwardingId(student.id)
     try {
       const res = await awardBonusPoints(student.id, pts, cleanReason)
-      showToast('success', `Awarded +${pts} pts to ${student.name} (${cleanReason}). New score: ${res.new_total_score}`)
+      showToast('success', `Awarded +${pts} Rs to ${student.name} (${cleanReason}). New balance: ${res.new_total_score} Rs`)
       setCustomBonusMap(prev => ({ ...prev, [student.id]: { points: '', reason: '' } }))
       await Promise.all([loadAllStudents(), refreshAdminLeaderboard()])
     } catch (err: any) {
-      showToast('error', err?.message || 'Failed to award bonus points.')
+      showToast('error', err?.message || 'Failed to award bonus Rs.')
     } finally {
       setAwardingId(null)
     }
@@ -278,11 +278,11 @@ export default function AdminDashboard() {
       )
       showToast(
         'success',
-        `Saved answers & regenerated points! (${res.attempts_regraded} attempts, ${res.students_updated} students updated)`
+        `Saved answers & regenerated Rs! (${res.attempts_regraded} attempts, ${res.students_updated} students updated)`
       )
       await refreshAdminLeaderboard()
     } catch (err: any) {
-      showToast('error', err?.message || 'Failed to save answers / regenerate points. Run 009_admin_quiz_regrade.sql in Supabase.')
+      showToast('error', err?.message || 'Failed to save answers / regenerate Rs. Run 009_admin_quiz_regrade.sql in Supabase.')
     } finally {
       setSavingRegrade(false)
     }
@@ -340,10 +340,10 @@ export default function AdminDashboard() {
     }
   }, [refreshAdminLeaderboard, refreshBroadcastReactions, recentMsgs, profile?.id])
 
-  // Question Draft Helpers (1 to 15 questions)
+  // Question Draft Helpers (1 to 200 questions for full NEET papers)
   const handleAddQuestion = () => {
-    if (questionList.length >= 15) {
-      return showToast('error', 'Maximum 15 questions allowed per quiz.')
+    if (questionList.length >= 200) {
+      return showToast('error', 'Maximum 200 questions allowed per test.')
     }
     setQuestionList(prev => [...prev, createEmptyQuestion()])
   }
@@ -397,10 +397,10 @@ export default function AdminDashboard() {
 
     const shouldReplace = mode === 'replace' || !hasExistingContent
     const existingCount = shouldReplace ? 0 : questionList.length
-    const availableSlots = 15 - existingCount
+    const availableSlots = 200 - existingCount
 
     if (availableSlots <= 0) {
-      return showToast('error', 'Maximum 15 questions reached. Remove some or use Replace All.')
+      return showToast('error', 'Maximum 200 questions reached. Remove some or use Replace All.')
     }
 
     const itemsToAdd = parsedPreview.slice(0, availableSlots).map<QuestionDraft>(p => ({
@@ -746,7 +746,7 @@ export default function AdminDashboard() {
                           <p className="text-xs text-[#222222]/60 font-medium">Rank #{item.rank}</p>
                         </div>
                       </div>
-                      <span className="text-sm font-bold text-[#454ADE]">{item.total_score} pts</span>
+                      <span className="text-sm font-bold text-[#454ADE]">{item.total_score} Rs</span>
                     </div>
                   ))}
                   {leaderboard.length === 0 && <p className="text-xs text-[#222222]/60 py-3 text-center">No scores yet.</p>}
@@ -797,7 +797,7 @@ export default function AdminDashboard() {
                                 <span className="w-8 text-xs font-mono font-bold text-[#454ADE]">#{student.rank}</span>
                                 <span className="text-[#0A0A0A] font-semibold">{student.name}</span>
                               </div>
-                              <span className="font-bold text-[#439775]">{student.total_score} pts</span>
+                              <span className="font-bold text-[#439775]">{student.total_score} Rs</span>
                             </div>
                           ))}
                       </div>
@@ -819,11 +819,11 @@ export default function AdminDashboard() {
             >
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Create New Quiz</h2>
-                  <p className="text-xs text-[#222222]/60 mt-1">Add 1 to 15 questions &amp; publish instantly for students</p>
+                  <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Create New NEET Test</h2>
+                  <p className="text-xs text-[#222222]/60 mt-1">Add 1 to 200 questions &amp; publish instantly (open 24/7)</p>
                 </div>
                 <span className="-rotate-2 px-3.5 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-bold shrink-0">
-                  {questionList.length} / 15 Qs
+                  {questionList.length} / 200 Qs
                 </span>
               </div>
 
@@ -978,7 +978,7 @@ export default function AdminDashboard() {
                         const hasExistingContent = questionList.some(
                           q => q.question_text.trim() !== '' || q.options.some(o => o.trim() !== '')
                         )
-                        const remainingSlots = 15 - (hasExistingContent ? questionList.length : 0)
+                        const remainingSlots = 200 - (hasExistingContent ? questionList.length : 0)
                         return (
                           <div className="flex flex-col sm:flex-row gap-2 pt-1">
                             {hasExistingContent ? (
@@ -1100,11 +1100,11 @@ export default function AdminDashboard() {
                 <button
                   type="button"
                   onClick={handleAddQuestion}
-                  disabled={questionList.length >= 15}
+                  disabled={questionList.length >= 200}
                   className="w-full py-3 rounded-full font-semibold text-sm bg-[#454ADE]/15 hover:bg-[#454ADE]/25 text-[#0A0A0A] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
                   <Plus className="w-4 h-4 text-[#454ADE]" />
-                  Add Question ({questionList.length}/15)
+                  Add Question ({questionList.length}/200)
                 </button>
 
                 {/* Publish Quiz Button */}
@@ -1124,7 +1124,7 @@ export default function AdminDashboard() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="-rotate-1 inline-block px-3.5 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-semibold mb-1">
-                      Fix Live Quiz Answers &amp; Points
+                      Fix Live Test Answers &amp; Rs
                     </span>
                     <p className="text-xs text-[#222222]/70 font-medium">
                       Update any question&apos;s correct option &amp; recalculate student scores
@@ -1233,8 +1233,8 @@ export default function AdminDashboard() {
                                     className="w-full py-2.5 rounded-full font-bold text-xs bg-[#439775] hover:opacity-95 text-white cursor-pointer disabled:opacity-40 transition-opacity"
                                   >
                                     {savingRegrade
-                                      ? 'Saving & Regenerating Points...'
-                                      : 'Save Answers & Regenerate Points'}
+                                      ? 'Saving & Regenerating Rs...'
+                                      : 'Save Answers & Regenerate Rs'}
                                   </button>
                                 </>
                               )}
@@ -1342,7 +1342,7 @@ export default function AdminDashboard() {
                 <div className="flex flex-col sm:flex-row gap-2 mt-2">
                   <input
                     className="flex-1 bg-white rounded-xl px-4 py-2.5 text-sm text-[#0A0A0A] placeholder-[#222222]/40 outline-none focus:ring-2 focus:ring-[#0A0A0A]"
-                    placeholder="user@skillflowlearn.com"
+                    placeholder="student@example.com"
                     value={targetEmail}
                     onChange={e => setTargetEmail(e.target.value)}
                   />
@@ -1508,7 +1508,7 @@ export default function AdminDashboard() {
             >
               <div>
                 <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Admin Session</h2>
-                <p className="text-xs text-[#222222]/60 mt-1">Administrator details &amp; student bonus points</p>
+                <p className="text-xs text-[#222222]/60 mt-1">Administrator details &amp; student bonus Rs</p>
               </div>
 
               <div className="rounded-xl p-6 bg-[#f0f0f0] hover:scale-[1.01] hover:rotate-1 hover:shadow-[-6px_6px_32px_8px_rgba(192,192,192,0.25)] transition-all duration-200 ease-in-out flex flex-col gap-3">
@@ -1527,7 +1527,7 @@ export default function AdminDashboard() {
                       All Students
                     </span>
                     <p className="text-xs text-[#222222]/70 font-medium">
-                      Award bonus points manually (e.g. LinkedIn Share verification)
+                      Award bonus Rs manually (e.g. LinkedIn Share verification)
                     </p>
                   </div>
                   <button
@@ -1603,7 +1603,7 @@ export default function AdminDashboard() {
                                 <span className="text-sm font-bold text-[#0A0A0A] truncate">{student.name}</span>
                                 {student.bonus_total > 0 && (
                                   <span className="px-2 py-0.5 rounded-full bg-[#454ADE]/15 text-[#454ADE] text-[10px] font-bold">
-                                    +{student.bonus_total} Bonus
+                                    +{student.bonus_total} Rs Bonus
                                   </span>
                                 )}
                                 {linkedInClaimed && (
@@ -1637,7 +1637,7 @@ export default function AdminDashboard() {
 
                             <div className="flex flex-wrap items-center gap-2 shrink-0 mt-1 sm:mt-0">
                               <span className="px-3 py-1.5 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-bold">
-                                {student.total_score} pts
+                                {student.total_score} Rs
                               </span>
                               <button
                                 type="button"
@@ -1645,7 +1645,7 @@ export default function AdminDashboard() {
                                 onClick={() => handleAwardBonus(student, 10, 'LinkedIn Share')}
                                 className="px-4 py-2 rounded-full bg-[#439775] hover:opacity-90 text-white text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
                               >
-                                {isBusy ? 'Saving...' : linkedInClaimed ? 'LinkedIn +10 Given' : '+10 Points'}
+                                {isBusy ? 'Saving...' : linkedInClaimed ? 'LinkedIn +10 Rs Given' : '+10 Rs'}
                               </button>
                               {isConfirmDel ? (
                                 <div className="flex items-center gap-1">
@@ -1685,7 +1685,7 @@ export default function AdminDashboard() {
                             <input
                               type="number"
                               min={1}
-                              placeholder="Points"
+                              placeholder="Rs"
                               value={custom.points}
                               onChange={e =>
                                 setCustomBonusMap(prev => ({

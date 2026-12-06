@@ -4,19 +4,18 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { isAdminEmail } from '@/lib/constants'
 import {
-  isQuizCurrentlyActive,
   startQuizAttempt,
   submitQuizAttemptDelayed,
   getAttemptResult,
   getWeeklyLeaderboard,
   getMyWeeklyRank,
-  type QuizScheduleStatus,
   type WeeklyRankedStudent,
 } from '@/lib/quiz-backend'
 import { 
   Home, Zap, MessageSquare, Trophy, 
   CheckCircle2, XCircle, Loader2, Sparkles, LogOut, 
-  Mail, Shield, ChevronRight, Lock, User, Clock, AlertCircle, Phone
+  Mail, Shield, ChevronRight, User, Clock, AlertCircle, Phone,
+  Flag, RotateCcw, LayoutGrid, FileText
 } from 'lucide-react'
 import BottomNavBar, { type NavItem } from '@/components/ui/bottom-nav-bar'
 import { AlertCard } from '@/components/ui/card-8'
@@ -33,9 +32,6 @@ import {
 } from '@/lib/community'
 
 type TabId = 'home' | 'quiz' | 'community' | 'rewards' | 'settings'
-
-const getISTDateStr = (d = new Date()) =>
-  d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 
 interface QuizReviewItem {
   id: string
@@ -109,12 +105,15 @@ export default function StudentDashboard() {
 
   // Quiz State
   const [quizzes, setQuizzes] = useState<Quiz[]>([])
-  const [scheduleStatus, setScheduleStatus] = useState<QuizScheduleStatus | null>(null)
   const [quizNotice, setQuizNotice] = useState<string>('')
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null)
   const [questions, setQuestions] = useState<Question[]>([])
   const [currentQ, setCurrentQ] = useState(0)
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({})
+  const [visitedQuestions, setVisitedQuestions] = useState<Set<string>>(new Set())
+  const [markedForReview, setMarkedForReview] = useState<Set<string>>(new Set())
+  const [showSubmitModal, setShowSubmitModal] = useState(false)
+  const [showMobilePalette, setShowMobilePalette] = useState(false)
   const [quizScreen, setQuizScreen] = useState<'list' | 'quiz' | 'result'>('list')
   const [quizResult, setQuizResult] = useState<QuizResultData | null>(null)
   const [submittingQuiz, setSubmittingQuiz] = useState(false)
@@ -150,18 +149,16 @@ export default function StudentDashboard() {
   const currentTab = navItems[activeTabIdx]?.tabId || 'home'
 
   const mapQuizList = useCallback((qzList: any[] | null, attempts: any[] | null, studentId: string): Quiz[] => {
-    const todayIST = getISTDateStr()
     const attemptMap = new Map(attempts?.map(a => [a.quiz_id, a]) || [])
     return (qzList || []).map(q => {
       const attempt = attemptMap.get(q.id)
-      const isToday = getISTDateStr(new Date(q.created_at)) === todayIST
       const localStarted = localStorage.getItem(`quiz_started_${q.id}_${studentId}`) === 'true'
       return {
         ...q,
-        isToday,
+        isToday: true,
         attempted: Boolean(attempt) || localStarted,
         attemptId: attempt?.id ?? null,
-        resultRevealed: Boolean(attempt?.result_revealed),
+        resultRevealed: Boolean(attempt),
         score: attempt?.score ?? null,
       }
     })
@@ -183,9 +180,8 @@ export default function StudentDashboard() {
         setNeedsProfileCompletion(false)
         setShowWelcome(false)
 
-        const [weeklyTop3, schedRes, qzRes, msgsRes] = await Promise.all([
+        const [weeklyTop3, qzRes, msgsRes] = await Promise.all([
           getWeeklyLeaderboard().catch(() => []),
-          isQuizCurrentlyActive().catch(() => null),
           supabase
             .from('quizzes')
             .select('id, title, duration_minutes, created_at')
@@ -203,7 +199,6 @@ export default function StudentDashboard() {
           myRank: null,
           myScore: 0,
         })
-        if (schedRes) setScheduleStatus(schedRes)
         setQuizzes(mapQuizList(qzRes.data, [], 'guest'))
         const initialMsgs = msgsRes.data || []
         setCommunityMessages(initialMsgs)
@@ -257,11 +252,10 @@ export default function StudentDashboard() {
         setShowWelcome(false)
       }
 
-      // Fetch weekly leaderboard + schedule status + quizzes + messages
-      const [weeklyTop3, myWeekly, schedRes, qzRes, attemptsRes, msgsRes] = await Promise.all([
+      // Fetch weekly leaderboard + quizzes + messages
+      const [weeklyTop3, myWeekly, qzRes, attemptsRes, msgsRes] = await Promise.all([
         getWeeklyLeaderboard().catch(() => []),
         getMyWeeklyRank(user.id).catch(() => null),
-        isQuizCurrentlyActive().catch(() => null),
         supabase
           .from('quizzes')
           .select('id, title, duration_minutes, created_at')
@@ -284,7 +278,6 @@ export default function StudentDashboard() {
         myScore: myWeekly?.weekly_score ?? currentProf.total_score ?? 0,
       })
 
-      if (schedRes) setScheduleStatus(schedRes)
       setQuizzes(mapQuizList(qzRes.data, attemptsRes.data, user.id))
       const initialMsgs = msgsRes.data || []
       setCommunityMessages(initialMsgs)
@@ -320,8 +313,7 @@ export default function StudentDashboard() {
   }, [])
 
   const refreshQuizzes = useCallback(async (studentId: string) => {
-    const [schedRes, { data: qzList }, { data: attempts }] = await Promise.all([
-      isQuizCurrentlyActive().catch(() => null),
+    const [{ data: qzList }, { data: attempts }] = await Promise.all([
       supabase
         .from('quizzes')
         .select('id, title, duration_minutes, created_at')
@@ -335,7 +327,6 @@ export default function StudentDashboard() {
             .eq('student_id', studentId),
     ])
 
-    if (schedRes) setScheduleStatus(schedRes)
     setQuizzes(mapQuizList(qzList, attempts, studentId))
   }, [mapQuizList])
 
@@ -493,26 +484,51 @@ export default function StudentDashboard() {
     if (!quiz.attemptId) return
     try {
       const res = await getAttemptResult(quiz.attemptId)
-      if (!res.available) {
-        showNotice(res.message || 'Results are not yet available. Check back after the quiz window ends.')
-        return
+      let reviewItems: QuizReviewItem[] = []
+      let scoreVal = quiz.score ?? 0
+      let totalVal = 0
+
+      if (res.available && res.review) {
+        reviewItems = res.review.map(r => ({
+          id: r.id,
+          question_text: r.question_text,
+          options: r.options,
+          selected_option: r.selected_option,
+          correct_option: r.correct_option,
+          is_correct: r.selected_option === r.correct_option,
+        }))
+        scoreVal = res.score ?? reviewItems.filter(r => r.is_correct).length
+        totalVal = res.total_questions ?? reviewItems.length
+      } else {
+        // Immediate fallback if DB RPC still holds delayed reveal
+        const [{ data: attemptRow }, { data: qs }] = await Promise.all([
+          supabase.from('attempts').select('score, answers').eq('id', quiz.attemptId).maybeSingle(),
+          supabase.from('questions').select('id, question_text, options, correct_option').eq('quiz_id', quiz.id),
+        ])
+        const ansMap: Record<string, number> = (attemptRow?.answers as Record<string, number>) || {}
+        reviewItems = (qs || []).map((q: any) => {
+          const sel = ansMap[q.id] ?? null
+          return {
+            id: q.id,
+            question_text: q.question_text,
+            options: Array.isArray(q.options) ? q.options : [],
+            selected_option: sel,
+            correct_option: q.correct_option,
+            is_correct: sel !== null && sel === q.correct_option,
+          }
+        })
+        scoreVal = attemptRow?.score ?? reviewItems.filter(r => r.is_correct).length
+        totalVal = reviewItems.length
       }
-      const reviewItems: QuizReviewItem[] = (res.review || []).map(r => ({
-        id: r.id,
-        question_text: r.question_text,
-        options: r.options,
-        selected_option: r.selected_option,
-        correct_option: r.correct_option,
-        is_correct: r.selected_option === r.correct_option,
-      }))
+
       const wrongCount = reviewItems.filter(r => r.selected_option !== null && !r.is_correct).length
       const skippedCount = reviewItems.filter(r => r.selected_option === null).length
 
       setActiveQuiz(quiz)
       setQuizResult({
         delayed: false,
-        score: res.score ?? 0,
-        total: res.total_questions ?? reviewItems.length,
+        score: scoreVal,
+        total: totalVal,
         wrong: wrongCount,
         unanswered: skippedCount,
         review: reviewItems,
@@ -530,27 +546,31 @@ export default function StudentDashboard() {
       if (quiz.attemptId) {
         await handleOpenRevealedResult(quiz)
       } else {
-        showNotice('You have already attempted this quiz.')
+        showNotice('You have already attempted this test.')
       }
       return
     }
 
-    if (!quiz.isToday) {
-      showNotice('This quiz has expired. Only today\'s quizzes can be attempted.')
-      return
-    }
-
-    // Verify server-side time window & hard end time (or allow local guest preview)
+    // Open 24/7 anytime: allow any active test regardless of date/time window
     try {
       let remainingSeconds = (quiz.duration_minutes || 8) * 60
       if (profile.id !== 'guest') {
-        const startRes = await startQuizAttempt(quiz.id)
-        if (!startRes.allowed) {
-          showNotice(startRes.reason || 'Quiz window is currently closed.')
-          refreshQuizzes(profile.id)
-          return
+        const startRes = await startQuizAttempt(quiz.id).catch(() => null)
+        if (startRes && !startRes.allowed) {
+          const reasonLower = (startRes.reason || '').toLowerCase()
+          const isWindowOrDateBlock =
+            reasonLower.includes('window') ||
+            reasonLower.includes('expired') ||
+            reasonLower.includes('previous') ||
+            reasonLower.includes('today')
+          if (!isWindowOrDateBlock) {
+            showNotice(startRes.reason || 'Unable to start test.')
+            refreshQuizzes(profile.id)
+            return
+          }
+        } else if (startRes?.remaining_seconds) {
+          remainingSeconds = startRes.remaining_seconds
         }
-        remainingSeconds = startRes.remaining_seconds ?? remainingSeconds
       }
 
       const { data: qs } = await supabase
@@ -559,7 +579,7 @@ export default function StudentDashboard() {
         .eq('quiz_id', quiz.id)
 
       if (!qs || qs.length === 0) {
-        showNotice('No questions found for this quiz.')
+        showNotice('No questions found for this test.')
         return
       }
 
@@ -570,6 +590,10 @@ export default function StudentDashboard() {
       setActiveQuiz(quiz)
       setQuestions(qs)
       setSelectedAnswers({})
+      setVisitedQuestions(new Set([qs[0].id]))
+      setMarkedForReview(new Set())
+      setShowSubmitModal(false)
+      setShowMobilePalette(false)
       setCurrentQ(0)
       setTimeLeft(remainingSeconds)
       setQuizScreen('quiz')
@@ -580,13 +604,14 @@ export default function StudentDashboard() {
         document.documentElement.requestFullscreen().catch(() => {})
       }
     } catch (err: any) {
-      showNotice(err?.message || 'Unable to start quiz right now.')
+      showNotice(err?.message || 'Unable to start test right now.')
     }
   }
 
   const handleSubmitAttempt = useCallback(async (isAutoSubmit = false, autoReason?: string) => {
     if (!activeQuiz || !profile?.id || submittingRef.current) return
     submittingRef.current = true
+    setShowSubmitModal(false)
     setSubmittingQuiz(true)
 
     // Exit fullscreen cleanly if active
@@ -594,19 +619,22 @@ export default function StudentDashboard() {
       document.exitFullscreen?.().catch(() => {})
     }
 
+    const buildLocalReview = (): QuizReviewItem[] =>
+      questions.map(q => {
+        const selected = selectedAnswers[q.id] ?? null
+        return {
+          id: q.id,
+          question_text: q.question_text,
+          options: q.options,
+          selected_option: selected,
+          correct_option: q.correct_option,
+          is_correct: selected !== null && selected === q.correct_option,
+        }
+      })
+
     try {
       if (profile.id === 'guest') {
-        const reviewItems: QuizReviewItem[] = questions.map(q => {
-          const selected = selectedAnswers[q.id] ?? null
-          return {
-            id: q.id,
-            question_text: q.question_text,
-            options: q.options,
-            selected_option: selected,
-            correct_option: q.correct_option,
-            is_correct: selected !== null && selected === q.correct_option,
-          }
-        })
+        const reviewItems = buildLocalReview()
         const scoreVal = reviewItems.filter(r => r.is_correct).length
         const wrongCount = reviewItems.filter(r => r.selected_option !== null && !r.is_correct).length
         const skippedCount = reviewItems.filter(r => r.selected_option === null).length
@@ -634,7 +662,26 @@ export default function StudentDashboard() {
       }
 
       const submitRes = await submitQuizAttemptDelayed(activeQuiz.id, selectedAnswers)
-      const resultRes = await getAttemptResult(submitRes.attempt_id)
+      const resultRes = await getAttemptResult(submitRes.attempt_id).catch(() => null)
+
+      const reviewItems: QuizReviewItem[] =
+        resultRes?.available && resultRes.review
+          ? resultRes.review.map(r => ({
+              id: r.id,
+              question_text: r.question_text,
+              options: r.options,
+              selected_option: r.selected_option,
+              correct_option: r.correct_option,
+              is_correct: r.selected_option === r.correct_option,
+            }))
+          : buildLocalReview()
+
+      const scoreVal =
+        resultRes?.available && typeof resultRes.score === 'number'
+          ? resultRes.score
+          : reviewItems.filter(r => r.is_correct).length
+      const wrongCount = reviewItems.filter(r => r.selected_option !== null && !r.is_correct).length
+      const skippedCount = reviewItems.filter(r => r.selected_option === null).length
 
       setSubmittingQuiz(false)
       setQuizzes(prev =>
@@ -644,58 +691,32 @@ export default function StudentDashboard() {
                 ...q,
                 attempted: true,
                 attemptId: submitRes.attempt_id,
-                resultRevealed: resultRes.available,
-                score: resultRes.available ? (resultRes.score ?? 0) : null,
+                resultRevealed: true,
+                score: scoreVal,
               }
             : q
         )
       )
 
-      if (resultRes.available) {
-        const reviewItems: QuizReviewItem[] = (resultRes.review || []).map(r => ({
-          id: r.id,
-          question_text: r.question_text,
-          options: r.options,
-          selected_option: r.selected_option,
-          correct_option: r.correct_option,
-          is_correct: r.selected_option === r.correct_option,
-        }))
-        const scoreVal = resultRes.score ?? 0
-        const wrongCount = reviewItems.filter(r => r.selected_option !== null && !r.is_correct).length
-        const skippedCount = reviewItems.filter(r => r.selected_option === null).length
-
-        setQuizResult({
-          delayed: false,
-          score: scoreVal,
-          total: resultRes.total_questions ?? questions.length,
-          wrong: wrongCount,
-          unanswered: skippedCount,
-          autoSubmitted: isAutoSubmit,
-          autoSubmitReason: autoReason,
-          review: reviewItems,
-        })
-        setProfile((prev: any) => ({ ...prev, total_score: (prev.total_score || 0) + scoreVal }))
-        refreshLeaderboard(profile.id)
-      } else {
-        setQuizResult({
-          delayed: true,
-          revealMessage: resultRes.message || submitRes.message,
-          score: 0,
-          total: questions.length,
-          wrong: 0,
-          unanswered: 0,
-          autoSubmitted: isAutoSubmit,
-          autoSubmitReason: autoReason,
-          review: [],
-        })
-      }
+      setQuizResult({
+        delayed: false,
+        score: scoreVal,
+        total: resultRes?.total_questions ?? questions.length,
+        wrong: wrongCount,
+        unanswered: skippedCount,
+        autoSubmitted: isAutoSubmit,
+        autoSubmitReason: autoReason,
+        review: reviewItems,
+      })
+      setProfile((prev: any) => ({ ...prev, total_score: (prev.total_score || 0) + scoreVal }))
+      refreshLeaderboard(profile.id)
       setQuizScreen('result')
     } catch (err: any) {
       setSubmittingQuiz(false)
       submittingRef.current = false
       showNotice(err?.message || 'Submission failed.')
     }
-  }, [activeQuiz, profile?.id, questions.length, selectedAnswers, refreshLeaderboard, showNotice])
+  }, [activeQuiz, profile?.id, questions, selectedAnswers, refreshLeaderboard, showNotice])
 
   // Anti-cheat listeners while quiz is active: Tab switch, Fullscreen exit, Browser Back
   useEffect(() => {
@@ -925,8 +946,8 @@ export default function StudentDashboard() {
           <div className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/80 backdrop-blur-md">
             <AlertCard
               isVisible={showWelcome}
-              title="Welcome to Quiz & Play"
-              description="Participate in live skill quizzes, climb the real-time leaderboard and win exciting rewards."
+              title="Welcome to NEET Preparation"
+              description="Attempt NEET mock tests anytime (24/7), earn Rs rewards and climb the real-time leaderboard."
               buttonText="Let's Go"
               onButtonClick={handleCloseWelcome}
               onDismiss={handleCloseWelcome}
@@ -1005,7 +1026,7 @@ export default function StudentDashboard() {
                 weeklyWinners={leaderboard?.weeklyWinners || []}
                 playedCount={quizzes.filter(q => q.attempted).length}
                 totalQuizzes={quizzes.length}
-                availableCount={quizzes.filter(q => !q.attempted && q.isToday && scheduleStatus?.is_active).length}
+                availableCount={quizzes.filter(q => !q.attempted).length}
                 currentUserId={profile?.id}
                 onOpenQuizzes={() => setActiveTabIdx(1)}
               />
@@ -1025,20 +1046,14 @@ export default function StudentDashboard() {
                 <>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Active Contests &amp; Quizzes</h2>
+                      <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">NEET Mock Test Papers</h2>
                       <p className="text-xs md:text-sm text-[#222222]/60 mt-1">
-                        Only today&apos;s quizzes can be attempted once during the daily window
+                        Attempt any active NEET test anytime (no closing window) • +4 / -1 Marking • Instant Result
                       </p>
                     </div>
-                    <span
-                      className={`px-4 py-1.5 rounded-full text-xs font-semibold w-fit inline-flex items-center gap-1.5 ${
-                        scheduleStatus?.is_active
-                          ? 'bg-[#439775]/20 text-[#439775]'
-                          : 'bg-[#FF0F67]/15 text-[#FF0F67]'
-                      }`}
-                    >
+                    <span className="px-4 py-1.5 rounded-full text-xs font-semibold w-fit inline-flex items-center gap-1.5 bg-[#439775]/20 text-[#439775]">
                       <Clock className="w-3.5 h-3.5" />
-                      {scheduleStatus?.is_active ? 'Window Active Now' : 'Window Closed (6:00 PM - 6:25 PM IST)'}
+                      Open 24/7 • Attempt Anytime
                     </span>
                   </div>
 
@@ -1053,19 +1068,13 @@ export default function StudentDashboard() {
                     {quizzes.map((q, idx) => {
                       const pastelBgs = ['bg-[#439775]/20', 'bg-[#454ADE]/20', 'bg-[#FFF07C]/25', 'bg-[#FF0F67]/20']
                       const hoverTilts = ['hover:rotate-1', 'hover:-rotate-1', 'hover:rotate-2', 'hover:-rotate-2']
-                      const canPlay = !q.attempted && Boolean(q.isToday) && Boolean(scheduleStatus?.is_active)
+                      const canPlay = !q.attempted
 
-                      let badgeText = `${q.duration_minutes || 8} min`
-                      let subtitleText = 'Tap to start quiz (Fullscreen)'
+                      let badgeText = `${q.duration_minutes || 8} min • NEET CBT`
+                      let subtitleText = 'Open anytime • Tap to start NEET Paper'
                       if (q.attempted) {
-                        badgeText = q.resultRevealed && q.score !== null ? `Score: ${q.score} pts` : 'Submitted'
-                        subtitleText = q.resultRevealed ? 'Already attempted • Tap to view result' : 'Submitted • Results reveal after window ends'
-                      } else if (!q.isToday) {
-                        badgeText = 'Not Attempted'
-                        subtitleText = 'Expired • Only today\'s quiz can be opened'
-                      } else if (!scheduleStatus?.is_active) {
-                        badgeText = 'Window Closed'
-                        subtitleText = 'Locked • Opens during daily window'
+                        badgeText = q.score !== null && q.score !== undefined ? `Earned: ${q.score} Rs` : 'Submitted'
+                        subtitleText = 'Already attempted • Tap to view NEET scorecard & solution'
                       }
 
                       return (
@@ -1084,17 +1093,13 @@ export default function StudentDashboard() {
                             <span className="-rotate-2 px-3.5 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-semibold inline-flex items-center gap-1.5">
                               {q.attempted ? (
                                 <CheckCircle2 className="w-3.5 h-3.5 text-[#36D399]" />
-                              ) : canPlay ? (
-                                <Zap className="w-3.5 h-3.5 text-[#FFF07C]" />
                               ) : (
-                                <Lock className="w-3.5 h-3.5 text-[#FF0F67]" />
+                                <FileText className="w-3.5 h-3.5 text-[#FFF07C]" />
                               )}
                               {badgeText}
                             </span>
-                            {canPlay || (q.attempted && q.attemptId) ? (
+                            {(canPlay || (q.attempted && q.attemptId)) && (
                               <ChevronRight className="w-5 h-5 text-[#0A0A0A]" />
-                            ) : (
-                              <Lock className="w-4 h-4 text-[#222222]/50" />
                             )}
                           </div>
                           <div>
@@ -1106,280 +1111,510 @@ export default function StudentDashboard() {
                     })}
                     {quizzes.length === 0 && (
                       <div className="sm:col-span-2 text-center py-12 rounded-xl bg-[#f0f0f0] text-[#222222]/60 text-sm font-medium">
-                        No quizzes active currently. Check back soon!
+                        No NEET tests published yet. Check back soon!
                       </div>
                     )}
                   </div>
                 </>
               )}
 
-              {quizScreen === 'quiz' && questions.length > 0 && (
+              {quizScreen === 'quiz' && questions.length > 0 && (() => {
+                const currentQuestion = questions[currentQ]
+                const goToQuestion = (nextIdx: number) => {
+                  const targetQ = questions[nextIdx]
+                  if (targetQ) {
+                    setVisitedQuestions(prev => {
+                      const next = new Set(prev)
+                      next.add(targetQ.id)
+                      return next
+                    })
+                  }
+                  setCurrentQ(nextIdx)
+                  setShowMobilePalette(false)
+                }
+
+                const answeredCount = questions.filter(qItem => selectedAnswers[qItem.id] !== undefined).length
+                const markedCount = questions.filter(qItem => markedForReview.has(qItem.id)).length
+                const notAnsweredCount = questions.filter(
+                  qItem => visitedQuestions.has(qItem.id) && selectedAnswers[qItem.id] === undefined && !markedForReview.has(qItem.id)
+                ).length
+                const notVisitedCount = questions.filter(
+                  qItem => !visitedQuestions.has(qItem.id) && selectedAnswers[qItem.id] === undefined && !markedForReview.has(qItem.id)
+                ).length
+
+                const handleSaveAndNext = () => {
+                  if (currentQ < questions.length - 1) {
+                    goToQuestion(currentQ + 1)
+                  } else {
+                    setShowSubmitModal(true)
+                  }
+                }
+
+                const handleClearResponse = () => {
+                  setSelectedAnswers(prev => {
+                    const next = { ...prev }
+                    delete next[currentQuestion.id]
+                    return next
+                  })
+                }
+
+                const handleMarkForReviewAndNext = () => {
+                  setMarkedForReview(prev => {
+                    const next = new Set(prev)
+                    next.add(currentQuestion.id)
+                    return next
+                  })
+                  if (currentQ < questions.length - 1) {
+                    goToQuestion(currentQ + 1)
+                  }
+                }
+
+                const renderPaletteBody = () => (
+                  <div className="flex flex-col gap-4">
+                    {/* NTA NEET Legend */}
+                    <div className="grid grid-cols-2 gap-2 text-[11px] font-semibold">
+                      <div className="flex items-center gap-2 bg-[#439775]/10 px-2.5 py-1.5 rounded-lg">
+                        <span className="w-5 h-5 rounded-md bg-[#439775] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {answeredCount}
+                        </span>
+                        <span className="text-[#0A0A0A]">Answered</span>
+                      </div>
+                      <div className="flex items-center gap-2 bg-[#FF0F67]/10 px-2.5 py-1.5 rounded-lg">
+                        <span className="w-5 h-5 rounded-md bg-[#FF0F67] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {notAnsweredCount}
+                        </span>
+                        <span className="text-[#0A0A0A]">Not Answered</span>
+                      </div>
+                      <div className="flex items-center gap-2 bg-[#f0f0f0] px-2.5 py-1.5 rounded-lg">
+                        <span className="w-5 h-5 rounded-md bg-white border border-[#0A0A0A]/20 text-[#0A0A0A] text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {notVisitedCount}
+                        </span>
+                        <span className="text-[#0A0A0A]">Not Visited</span>
+                      </div>
+                      <div className="flex items-center gap-2 bg-[#454ADE]/10 px-2.5 py-1.5 rounded-lg">
+                        <span className="w-5 h-5 rounded-md bg-[#454ADE] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {markedCount}
+                        </span>
+                        <span className="text-[#0A0A0A]">For Review</span>
+                      </div>
+                    </div>
+
+                    {/* Question Number Grid */}
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#222222]/60 mb-2">
+                        Question Palette ({questions.length} Qs)
+                      </p>
+                      <div className="grid grid-cols-5 gap-2 max-h-[340px] overflow-y-auto pr-1">
+                        {questions.map((qItem, idx) => {
+                          const isAnswered = selectedAnswers[qItem.id] !== undefined
+                          const isMarked = markedForReview.has(qItem.id)
+                          const isVisited = visitedQuestions.has(qItem.id)
+                          const isCurrent = idx === currentQ
+
+                          let paletteCls = 'bg-white border border-[#0A0A0A]/20 text-[#0A0A0A] hover:bg-[#f5f5f5]'
+                          if (isMarked) {
+                            paletteCls = 'bg-[#454ADE] text-white border border-[#454ADE]'
+                          } else if (isAnswered) {
+                            paletteCls = 'bg-[#439775] text-white border border-[#439775]'
+                          } else if (isVisited) {
+                            paletteCls = 'bg-[#FF0F67] text-white border border-[#FF0F67]'
+                          }
+
+                          return (
+                            <button
+                              key={qItem.id}
+                              type="button"
+                              onClick={() => goToQuestion(idx)}
+                              className={`relative h-9 rounded-lg text-xs font-bold transition-all cursor-pointer ${paletteCls} ${
+                                isCurrent ? 'ring-2 ring-[#0A0A0A] ring-offset-2' : ''
+                              }`}
+                            >
+                              {idx + 1}
+                              {isMarked && isAnswered && (
+                                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#36D399] border-2 border-white" />
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowSubmitModal(true)}
+                      disabled={submittingQuiz}
+                      className="w-full py-3 rounded-xl font-bold text-xs sm:text-sm bg-[#0A0A0A] hover:bg-[#1f1f1f] text-white cursor-pointer transition-colors disabled:opacity-40"
+                    >
+                      {submittingQuiz ? 'Submitting Paper...' : 'Submit NEET Paper'}
+                    </button>
+                  </div>
+                )
+
+                return (
                 <div
                   onContextMenu={e => e.preventDefault()}
                   onCopy={e => e.preventDefault()}
-                  className="fixed inset-0 z-50 bg-white overflow-y-auto px-4 sm:px-8 py-6 select-none"
+                  className="fixed inset-0 z-50 bg-[#f6f7fb] flex flex-col select-none overflow-hidden"
                 >
-                  <div className="max-w-3xl mx-auto flex flex-col gap-5 pb-10">
-                    {/* Top Anti-Cheat Notice */}
-                    <div className="px-4 py-2 rounded-full bg-[#FF0F67]/15 text-[#FF0F67] text-[11px] font-bold text-center">
-                      Fullscreen Exam Mode Active — Do not switch tabs, press Back, or exit fullscreen (auto-submits immediately)
-                    </div>
-
-                    {/* Top Bar: Title + Countdown Timer (NO Back Button) */}
-                    <div className="flex items-center justify-between gap-3">
+                  {/* NTA NEET Exam Top Bar */}
+                  <header className="w-full bg-[#0F172A] text-white px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md shrink-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="px-2.5 py-1 rounded-md bg-[#10B981] text-[#042f2e] text-[10px] sm:text-xs font-extrabold uppercase tracking-wider shrink-0">
+                        NEET CBT
+                      </span>
                       <div className="min-w-0">
-                        <span className="text-[11px] uppercase font-bold text-[#454ADE] tracking-wider">
-                          Question {currentQ + 1} of {questions.length}
-                        </span>
-                        <p className="text-base text-[#0A0A0A] font-bold truncate">{activeQuiz?.title}</p>
-                      </div>
-
-                      {/* Countdown Timer */}
-                      <div
-                        className={`px-4 py-2 rounded-full flex items-center gap-2 font-mono text-sm font-bold shrink-0 transition-colors ${
-                          timeLeft <= 60
-                            ? 'bg-[#FF0F67]/20 text-[#FF0F67] animate-pulse'
-                            : 'bg-[#0A0A0A]/90 text-white'
-                        }`}
-                      >
-                        <Clock className="w-4 h-4" />
-                        <span>{formatTimer(timeLeft)}</span>
+                        <p className="text-sm sm:text-base font-bold truncate">{activeQuiz?.title}</p>
+                        <p className="text-[11px] text-slate-300 truncate">
+                          Candidate: {profile?.name || 'Student'} • Marking: <span className="text-emerald-400 font-semibold">+4</span> / <span className="text-rose-400 font-semibold">-1</span>
+                        </p>
                       </div>
                     </div>
 
-                    {/* Question Progress Pills */}
-                    <div className="flex flex-wrap gap-1.5">
-                      {questions.map((qItem, idx) => {
-                        const isAnswered = selectedAnswers[qItem.id] !== undefined
-                        const isCurrent = idx === currentQ
-                        return (
-                          <button
-                            key={qItem.id}
-                            type="button"
-                            onClick={() => setCurrentQ(idx)}
-                            className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                              isCurrent
-                                ? 'bg-[#0A0A0A] text-white scale-105'
-                                : isAnswered
-                                ? 'bg-[#439775]/25 text-[#0A0A0A]'
-                                : 'bg-[#f0f0f0] text-[#222222]/70 hover:bg-[#e4e4e4]'
-                            }`}
-                          >
-                            {idx + 1}
-                          </button>
-                        )
-                      })}
-                    </div>
-
-                    {/* Question Box */}
-                    <div className="rounded-xl p-6 bg-[#454ADE]/15">
-                      <h3 className="text-base md:text-lg font-semibold text-[#0A0A0A] leading-relaxed">
-                        {questions[currentQ].question_text}
-                      </h3>
-                    </div>
-
-                    {/* Options */}
-                    <div className="flex flex-col gap-3">
-                      {questions[currentQ].options.map((opt, i) => {
-                        const selected = selectedAnswers[questions[currentQ].id] === i
-                        return (
-                          <button
-                            key={i}
-                            onClick={() => setSelectedAnswers(prev => ({ ...prev, [questions[currentQ].id]: i }))}
-                            className={`w-full p-4 md:p-5 rounded-xl text-left text-sm md:text-base flex items-center gap-3.5 transition-all duration-200 ease-in-out cursor-pointer ${
-                              selected
-                                ? 'bg-[#439775]/25 text-[#0A0A0A] ring-2 ring-[#439775] scale-[1.01]'
-                                : 'bg-[#f0f0f0] text-[#0A0A0A] hover:bg-[#e6e6e6]'
-                            }`}
-                          >
-                            <span className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
-                              selected ? 'bg-[#0A0A0A] text-white' : 'bg-white text-[#0A0A0A]'
-                            }`}>
-                              {String.fromCharCode(65 + i)}
-                            </span>
-                            <span className="flex-1 font-medium">{opt}</span>
-                            {selected && <CheckCircle2 className="w-5 h-5 text-[#439775]" />}
-                          </button>
-                        )
-                      })}
-                    </div>
-
-                    {/* Navigation Buttons (Previous / Next / Submit) */}
-                    <div className="flex items-center gap-3 pt-2">
+                    <div className="flex items-center gap-2.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setCurrentQ(c => Math.max(0, c - 1))}
-                        disabled={currentQ === 0}
-                        className="px-5 py-3.5 rounded-full font-semibold text-sm bg-[#f0f0f0] hover:bg-[#e5e5e5] text-[#0A0A0A] disabled:opacity-40 cursor-pointer transition-colors"
+                        onClick={() => setShowMobilePalette(v => !v)}
+                        className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
                       >
-                        Previous
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                        Palette ({answeredCount}/{questions.length})
                       </button>
 
-                      {currentQ < questions.length - 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => setCurrentQ(c => c + 1)}
-                          className="flex-1 py-3.5 rounded-full font-semibold text-sm bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white cursor-pointer transition-colors"
-                        >
-                          Next Question
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleSubmitAttempt(false)}
-                          disabled={submittingQuiz}
-                          className="flex-1 py-3.5 rounded-full font-semibold text-sm bg-[#439775] hover:opacity-90 text-white disabled:opacity-40 cursor-pointer transition-opacity"
-                        >
-                          {submittingQuiz
-                            ? 'Submitting...'
-                            : `Submit Quiz (${Object.keys(selectedAnswers).length}/${questions.length} Answered)`}
-                        </button>
-                      )}
+                      <div
+                        className={`px-3.5 py-1.5 rounded-lg flex items-center gap-2 font-mono text-sm font-bold ${
+                          timeLeft <= 60
+                            ? 'bg-rose-600 text-white animate-pulse'
+                            : 'bg-white/10 text-white border border-white/15'
+                        }`}
+                      >
+                        <Clock className="w-4 h-4 text-emerald-400" />
+                        <span>{formatTimer(timeLeft)}</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowSubmitModal(true)}
+                        disabled={submittingQuiz}
+                        className="hidden sm:inline-flex px-4 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#042f2e] text-xs font-extrabold cursor-pointer transition-colors"
+                      >
+                        Submit Exam
+                      </button>
+                    </div>
+                  </header>
+
+                  {/* Anti-Cheat Strip */}
+                  <div className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 text-[11px] font-semibold text-amber-900 text-center shrink-0">
+                    NEET Exam Mode Active — Do not switch tabs, exit fullscreen, or press Back (auto-submits immediately)
+                  </div>
+
+                  {/* Mobile Collapsible Question Palette Drawer */}
+                  {showMobilePalette && (
+                    <div className="lg:hidden bg-white border-b border-slate-200 p-4 shadow-sm overflow-y-auto max-h-[55vh] shrink-0">
+                      {renderPaletteBody()}
+                    </div>
+                  )}
+
+                  {/* Main 2-Column NTA NEET CBT Split */}
+                  <div className="flex-1 overflow-y-auto">
+                    <div className="max-w-6xl mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                      {/* Left: Question Paper Card */}
+                      <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col overflow-hidden">
+                        {/* Question Header */}
+                        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-3 py-1 rounded-md bg-[#0F172A] text-white text-xs font-bold">
+                              Question No. {currentQ + 1}
+                            </span>
+                            <span className="text-xs font-semibold text-slate-500">
+                              of {questions.length} • Single Choice MCQ
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px] font-bold">
+                            {markedForReview.has(currentQuestion.id) && (
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#454ADE]/15 text-[#454ADE]">
+                                Marked for Review
+                              </span>
+                            )}
+                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              +4 / -1 Marks
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Question Body */}
+                        <div className="p-5 sm:p-6 flex flex-col gap-5">
+                          <div className="text-base sm:text-[17px] font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
+                            {currentQuestion.question_text}
+                          </div>
+
+                          {/* Options A, B, C, D */}
+                          <div className="flex flex-col gap-3">
+                            {currentQuestion.options.map((opt, i) => {
+                              const selected = selectedAnswers[currentQuestion.id] === i
+                              return (
+                                <button
+                                  key={i}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedAnswers(prev => ({
+                                      ...prev,
+                                      [currentQuestion.id]: i,
+                                    }))
+                                  }
+                                  className={`w-full p-4 rounded-xl text-left text-sm sm:text-base flex items-center gap-3.5 border transition-all cursor-pointer ${
+                                    selected
+                                      ? 'bg-[#439775]/12 border-[#439775] text-slate-900 ring-1 ring-[#439775]'
+                                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 border ${
+                                      selected
+                                        ? 'bg-[#439775] border-[#439775] text-white'
+                                        : 'bg-white border-slate-300 text-slate-700'
+                                    }`}
+                                  >
+                                    {String.fromCharCode(65 + i)}
+                                  </span>
+                                  <span className="flex-1 font-medium whitespace-pre-line">{opt}</span>
+                                  {selected && <CheckCircle2 className="w-5 h-5 text-[#439775] shrink-0" />}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        {/* NTA Action Footer */}
+                        <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => goToQuestion(Math.max(0, currentQ - 1))}
+                              disabled={currentQ === 0}
+                              className="px-4 py-2.5 rounded-xl font-semibold text-xs sm:text-sm bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 disabled:opacity-40 cursor-pointer transition-colors"
+                            >
+                              Previous
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleClearResponse}
+                              disabled={selectedAnswers[currentQuestion.id] === undefined}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm bg-white border border-slate-300 hover:bg-rose-50 hover:border-rose-300 text-slate-700 hover:text-rose-700 disabled:opacity-40 cursor-pointer transition-colors"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Clear Response
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleMarkForReviewAndNext}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm bg-[#454ADE]/15 hover:bg-[#454ADE]/25 text-[#454ADE] cursor-pointer transition-colors"
+                            >
+                              <Flag className="w-3.5 h-3.5" />
+                              Mark for Review &amp; Next
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={handleSaveAndNext}
+                            disabled={submittingQuiz}
+                            className="px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm bg-[#439775] hover:opacity-95 text-white cursor-pointer transition-opacity ml-auto"
+                          >
+                            {currentQ < questions.length - 1 ? 'Save & Next →' : 'Review & Submit'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Right: Desktop Question Palette Sidebar */}
+                      <aside className="hidden lg:block lg:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs sticky top-4">
+                        {renderPaletteBody()}
+                      </aside>
                     </div>
                   </div>
-                </div>
-              )}
 
-              {quizScreen === 'result' && quizResult && (
+                  {/* Submit Exam Summary Modal */}
+                  {showSubmitModal && (
+                    <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+                      <div className="w-full max-w-md bg-white rounded-2xl p-6 shadow-2xl border border-slate-200 flex flex-col gap-4">
+                        <div>
+                          <h3 className="text-lg font-bold text-slate-900">Submit NEET Exam Paper?</h3>
+                          <p className="text-xs text-slate-500 mt-1">
+                            Review your question summary before final submission.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5 text-xs font-semibold">
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between">
+                            <span className="text-slate-600">Total Questions</span>
+                            <span className="font-bold text-slate-900">{questions.length}</span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#439775]/10 border border-[#439775]/30 flex justify-between">
+                            <span className="text-[#2c6e53]">Answered</span>
+                            <span className="font-bold text-[#2c6e53]">{answeredCount}</span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#FF0F67]/10 border border-[#FF0F67]/30 flex justify-between">
+                            <span className="text-[#FF0F67]">Not Answered</span>
+                            <span className="font-bold text-[#FF0F67]">{notAnsweredCount}</span>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#454ADE]/10 border border-[#454ADE]/30 flex justify-between">
+                            <span className="text-[#454ADE]">Marked Review</span>
+                            <span className="font-bold text-[#454ADE]">{markedCount}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setShowSubmitModal(false)}
+                            className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold cursor-pointer"
+                          >
+                            Back to Paper
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSubmitAttempt(false)}
+                            disabled={submittingQuiz}
+                            className="flex-1 py-2.5 rounded-xl bg-[#439775] hover:opacity-95 text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {submittingQuiz ? 'Submitting...' : 'Confirm Submit'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                )
+              })()}
+
+              {quizScreen === 'result' && quizResult && (() => {
+                const neetMarks = quizResult.score * 4 - quizResult.wrong
+                const maxNeetMarks = quizResult.total * 4
+                return (
                 <div className="py-4 flex flex-col gap-6">
-                  {quizResult.delayed ? (
-                    <div className="rounded-xl p-6 md:p-8 bg-[#454ADE]/15 text-center flex flex-col items-center gap-4">
-                      <div className="w-20 h-20 rounded-full bg-white flex items-center justify-center text-[#454ADE] shadow-sm">
-                        <Clock className="w-9 h-9" />
+                  <>
+                    {/* Top NEET Scorecard Summary Card */}
+                    <div className="rounded-xl p-6 md:p-8 bg-[#439775]/20 text-center flex flex-col items-center gap-4">
+                      <div className="px-4 py-1.5 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-bold uppercase tracking-wider">
+                        NEET Paper Scorecard
+                      </div>
+                      <div className="w-28 h-28 rounded-full bg-white flex flex-col items-center justify-center shadow-sm">
+                        <span className="text-2xl font-extrabold text-[#0A0A0A] leading-none">
+                          {neetMarks}
+                        </span>
+                        <span className="text-[11px] font-bold text-[#222222]/60 mt-1">
+                          out of {maxNeetMarks}
+                        </span>
                       </div>
                       <div>
-                        <h3 className="text-2xl font-bold text-[#0A0A0A]">
-                          {quizResult.autoSubmitted ? 'Quiz Auto-Submitted' : 'Quiz Submitted!'}
+                        <h3 className="text-2xl md:text-3xl font-bold text-[#0A0A0A]">
+                          {quizResult.autoSubmitted ? 'Test Auto-Submitted!' : 'NEET Test Completed!'}
                         </h3>
                         {quizResult.autoSubmitReason && (
                           <p className="text-xs font-semibold text-[#FF0F67] mt-1">{quizResult.autoSubmitReason}</p>
                         )}
-                        <p className="text-sm md:text-base text-[#222222]/80 mt-2 font-medium">
-                          {quizResult.revealMessage || 'Results will be revealed after the daily quiz window ends.'}
+                        <p className="text-sm md:text-base text-[#222222]/80 mt-1 font-semibold">
+                          Accuracy: <span className="text-[#0A0A0A]">{quizResult.total > 0 ? Math.round((quizResult.score / quizResult.total) * 100) : 0}%</span> • Reward Earned: <span className="text-[#439775] font-bold">+{quizResult.score} Rs</span>
                         </p>
                       </div>
+
+                      {/* Correct / Wrong / Skipped Badges */}
+                      <div className="grid grid-cols-3 gap-2.5 w-full max-w-md mt-1">
+                        <div className="rounded-xl p-3 bg-white/80">
+                          <span className="text-[11px] uppercase font-bold text-[#439775] block">Correct (+4)</span>
+                          <span className="text-lg font-extrabold text-[#0A0A0A]">{quizResult.score}</span>
+                        </div>
+                        <div className="rounded-xl p-3 bg-white/80">
+                          <span className="text-[11px] uppercase font-bold text-[#FF0F67] block">Wrong (-1)</span>
+                          <span className="text-lg font-extrabold text-[#0A0A0A]">{quizResult.wrong}</span>
+                        </div>
+                        <div className="rounded-xl p-3 bg-white/80">
+                          <span className="text-[11px] uppercase font-bold text-[#222222]/60 block">Skipped (0)</span>
+                          <span className="text-lg font-extrabold text-[#0A0A0A]">{quizResult.unanswered}</span>
+                        </div>
+                      </div>
+
                       <button
                         onClick={() => setQuizScreen('list')}
                         className="w-full max-w-xs py-3.5 rounded-full font-semibold text-sm bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white cursor-pointer mt-2"
                       >
-                        Back to Contests
+                        Back to NEET Papers
                       </button>
                     </div>
-                  ) : (
-                    <>
-                      {/* Top Summary Card */}
-                      <div className="rounded-xl p-6 md:p-8 bg-[#439775]/20 text-center flex flex-col items-center gap-4">
-                        <div className="w-24 h-24 rounded-full bg-white flex items-center justify-center text-3xl font-extrabold text-[#0A0A0A] shadow-sm">
-                          {quizResult.total > 0 ? Math.round((quizResult.score / quizResult.total) * 100) : 0}%
-                        </div>
-                        <div>
-                          <h3 className="text-2xl md:text-3xl font-bold text-[#0A0A0A]">
-                            {quizResult.autoSubmitted ? 'Quiz Auto-Submitted!' : 'Quiz Completed!'}
-                          </h3>
-                          {quizResult.autoSubmitReason && (
-                            <p className="text-xs font-semibold text-[#FF0F67] mt-1">{quizResult.autoSubmitReason}</p>
-                          )}
-                          <p className="text-base md:text-lg text-[#222222]/80 mt-1 font-semibold">
-                            <span className="text-[#439775]">{quizResult.score} / {quizResult.total}</span> correct
-                          </p>
-                        </div>
 
-                        {/* Correct / Wrong / Skipped Badges */}
-                        <div className="grid grid-cols-3 gap-2.5 w-full max-w-sm mt-1">
-                          <div className="rounded-xl p-3 bg-white/80">
-                            <span className="text-[11px] uppercase font-bold text-[#439775] block">Correct</span>
-                            <span className="text-lg font-extrabold text-[#0A0A0A]">{quizResult.score}</span>
-                          </div>
-                          <div className="rounded-xl p-3 bg-white/80">
-                            <span className="text-[11px] uppercase font-bold text-[#FF0F67] block">Wrong</span>
-                            <span className="text-lg font-extrabold text-[#0A0A0A]">{quizResult.wrong}</span>
-                          </div>
-                          <div className="rounded-xl p-3 bg-white/80">
-                            <span className="text-[11px] uppercase font-bold text-[#222222]/60 block">Skipped</span>
-                            <span className="text-lg font-extrabold text-[#0A0A0A]">{quizResult.unanswered}</span>
-                          </div>
-                        </div>
+                    {/* Question-by-Question Review */}
+                    <div className="flex flex-col gap-3">
+                      <h4 className="text-sm font-bold uppercase tracking-wider text-[#222222]/60">
+                        Detailed Paper Answer Key ({quizResult.review.length} Questions)
+                      </h4>
 
-                        <button
-                          onClick={() => setQuizScreen('list')}
-                          className="w-full max-w-xs py-3.5 rounded-full font-semibold text-sm bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white cursor-pointer mt-2"
+                      {quizResult.review.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className={`rounded-xl p-5 flex flex-col gap-3 ${
+                            item.is_correct ? 'bg-[#439775]/15' : 'bg-[#FF0F67]/15'
+                          }`}
                         >
-                          Back to Contests
-                        </button>
-                      </div>
-
-                      {/* Question-by-Question Review */}
-                      <div className="flex flex-col gap-3">
-                        <h4 className="text-sm font-bold uppercase tracking-wider text-[#222222]/60">
-                          Detailed Answer Review ({quizResult.review.length} Questions)
-                        </h4>
-
-                        {quizResult.review.map((item, idx) => (
-                          <div
-                            key={item.id}
-                            className={`rounded-xl p-5 flex flex-col gap-3 ${
-                              item.is_correct ? 'bg-[#439775]/15' : 'bg-[#FF0F67]/15'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <p className="text-sm md:text-base font-semibold text-[#0A0A0A] leading-snug">
-                                <span className="text-[#222222]/60 font-bold mr-2">Q{idx + 1}.</span>
-                                {item.question_text}
-                              </p>
-                              {item.is_correct ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#439775] text-[11px] font-bold shrink-0">
-                                  <CheckCircle2 className="w-3.5 h-3.5" /> Correct
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#FF0F67] text-[11px] font-bold shrink-0">
-                                  <XCircle className="w-3.5 h-3.5" /> {item.selected_option === null ? 'Skipped' : 'Wrong'}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex flex-col gap-2">
-                              {item.options.map((opt, optIdx) => {
-                                const isSelected = item.selected_option === optIdx
-                                const isCorrectOpt = item.correct_option === optIdx
-
-                                let styleClass = 'bg-white/70 text-[#222222]/80'
-                                let tag: string | null = null
-
-                                if (isCorrectOpt) {
-                                  styleClass = 'bg-[#439775]/25 ring-1 ring-[#439775] text-[#0A0A0A] font-semibold'
-                                  tag = isSelected ? 'Your Answer (Correct)' : 'Correct Answer'
-                                } else if (isSelected && !item.is_correct) {
-                                  styleClass = 'bg-[#FF0F67]/20 ring-1 ring-[#FF0F67] text-[#0A0A0A] font-semibold'
-                                  tag = 'Your Answer (Wrong)'
-                                }
-
-                                return (
-                                  <div
-                                    key={optIdx}
-                                    className={`px-3.5 py-2.5 rounded-xl text-xs md:text-sm flex items-center justify-between gap-2 ${styleClass}`}
-                                  >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                      <span className="font-bold shrink-0">{String.fromCharCode(65 + optIdx)}.</span>
-                                      <span className="truncate">{opt}</span>
-                                    </div>
-                                    {tag && (
-                                      <span className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
-                                        isCorrectOpt ? 'text-[#439775]' : 'text-[#FF0F67]'
-                                      }`}>
-                                        {tag}
-                                      </span>
-                                    )}
-                                  </div>
-                                )
-                              })}
-                            </div>
+                          <div className="flex items-start justify-between gap-3">
+                            <p className="text-sm md:text-base font-semibold text-[#0A0A0A] leading-snug whitespace-pre-line">
+                              <span className="text-[#222222]/60 font-bold mr-2">Q{idx + 1}.</span>
+                              {item.question_text}
+                            </p>
+                            {item.is_correct ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#439775] text-[11px] font-bold shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> +4 Marks
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-[#FF0F67] text-[11px] font-bold shrink-0">
+                                <XCircle className="w-3.5 h-3.5" /> {item.selected_option === null ? '0 (Skipped)' : '-1 (Wrong)'}
+                              </span>
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
+
+                          <div className="flex flex-col gap-2">
+                            {item.options.map((opt, optIdx) => {
+                              const isSelected = item.selected_option === optIdx
+                              const isCorrectOpt = item.correct_option === optIdx
+
+                              let styleClass = 'bg-white/70 text-[#222222]/80'
+                              let tag: string | null = null
+
+                              if (isCorrectOpt) {
+                                styleClass = 'bg-[#439775]/25 ring-1 ring-[#439775] text-[#0A0A0A] font-semibold'
+                                tag = isSelected ? 'Your Answer (Correct)' : 'Correct Answer'
+                              } else if (isSelected && !item.is_correct) {
+                                styleClass = 'bg-[#FF0F67]/20 ring-1 ring-[#FF0F67] text-[#0A0A0A] font-semibold'
+                                tag = 'Your Answer (Wrong)'
+                              }
+
+                              return (
+                                <div
+                                  key={optIdx}
+                                  className={`px-3.5 py-2.5 rounded-xl text-xs md:text-sm flex items-center justify-between gap-2 ${styleClass}`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span className="font-bold shrink-0">{String.fromCharCode(65 + optIdx)}.</span>
+                                    <span className="truncate">{opt}</span>
+                                  </div>
+                                  {tag && (
+                                    <span className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                                      isCorrectOpt ? 'text-[#439775]' : 'text-[#FF0F67]'
+                                    }`}>
+                                      {tag}
+                                    </span>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
                 </div>
-              )}
+                )
+              })()}
             </motion.div>
           )}
 
@@ -1453,7 +1688,7 @@ export default function StudentDashboard() {
                     <Trophy className="w-6 h-6 text-[#0A0A0A] rotate-12" />
                   </div>
                   <div>
-                    <h4 className="text-xl font-bold text-[#0A0A0A]">Quiz Champion</h4>
+                    <h4 className="text-xl font-bold text-[#0A0A0A]">NEET Champion</h4>
                     <p className="text-xs text-[#222222]/70 mt-1 font-medium">Reach Top 3 on the global leaderboard</p>
                   </div>
                 </div>
@@ -1461,13 +1696,13 @@ export default function StudentDashboard() {
                 <div className="rounded-xl p-6 bg-[#439775]/20 hover:scale-105 hover:-rotate-2 hover:shadow-[-6px_6px_32px_8px_rgba(192,192,192,0.25)] transition-all duration-200 ease-in-out flex flex-col justify-between gap-4 min-h-[200px]">
                   <div className="flex items-center justify-between">
                     <span className="rotate-2 px-4 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-semibold">
-                      {(profile?.total_score || 0) >= 100 ? 'Unlocked' : `${profile?.total_score || 0}/100 pts`}
+                      {(profile?.total_score || 0) >= 100 ? 'Unlocked' : `${profile?.total_score || 0}/100 Rs`}
                     </span>
                     <Sparkles className="w-6 h-6 text-[#439775] -rotate-12" />
                   </div>
                   <div>
                     <h4 className="text-xl font-bold text-[#0A0A0A]">Course Certified</h4>
-                    <p className="text-xs text-[#222222]/70 mt-1 font-medium">Earn 100+ points across quizzes</p>
+                    <p className="text-xs text-[#222222]/70 mt-1 font-medium">Earn 100+ Rs across NEET tests</p>
                   </div>
                 </div>
               </div>

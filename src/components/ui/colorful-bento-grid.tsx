@@ -58,21 +58,21 @@ export const ColorfulBentoGrid = ({
               {userName?.trim() || "Student"}
             </h2>
             <p className="max-w-sm font-semibold text-xs sm:text-base text-[#222222]/55">
-              Your skill progress, live &amp; ranked. Compete in live skill quizzes and climb to the top of the leaderboard.
+              Your NEET progress, live &amp; ranked. Compete in NEET mock tests anytime and climb to the top of the leaderboard.
             </p>
           </div>
 
           <div className="flex flex-wrap flex-row text-[#439775] gap-3 sm:gap-6 items-start justify-start">
             <p className="text-xs sm:text-base whitespace-nowrap font-medium">
-              +{totalScore} Total Points
+              +{totalScore} Total Rs
             </p>
             <p className="text-xs sm:text-base whitespace-nowrap font-medium">
               {(playedCount > 0 || totalScore > 0) && myRank !== null
                 ? `Rank #${myRank} Globally`
-                : "Start Quiz to Rank"}
+                : "Start Test to Rank"}
             </p>
             <p className="text-xs sm:text-base whitespace-nowrap font-medium">
-              {playedCount} Quizzes Played
+              {playedCount} Tests Played
             </p>
           </div>
         </div>
@@ -87,25 +87,25 @@ export const ColorfulBentoGrid = ({
         >
           <div className="relative flex flex-col items-start justify-center gap-0">
             <p className="-rotate-1 ml-2 sm:ml-3 mb-1.5 text-xs sm:text-sm font-medium text-[#0A0A0A]">
-              Current Score
+              Current Earnings
             </p>
             <h3 className="-rotate-1 text-xl sm:text-3xl whitespace-nowrap font-semibold text-center px-5 sm:px-6 py-2 sm:py-2.5 bg-[#0A0A0A]/90 text-white rounded-full">
-              {totalScore} Points
+              {totalScore} Rs
             </h3>
             <p className="mt-3 sm:mt-4 ml-1 text-xs font-medium text-[#222222]/70 max-w-xs">
-              Rank Progress: {Math.min(totalScore, 100)} / 100 pts to next milestone
+              Progress: {Math.min(totalScore, 100)} / 100 Rs to next milestone
             </p>
           </div>
 
           <div className="w-full sm:w-56 bg-white/75 backdrop-blur-sm rounded-2xl p-4 sm:p-5 flex flex-col gap-2.5 sm:gap-3 border border-[#0A0A0A]/5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wider text-[#222222]/60">
-                Total Score
+                Total Rs
               </span>
               <Trophy className="w-5 h-5 text-[#439775] rotate-12" />
             </div>
             <div className="text-3xl sm:text-4xl font-bold text-[#0A0A0A]">
-              {totalScore}
+              {totalScore} Rs
             </div>
             <div className="h-2 w-full bg-[#0A0A0A]/10 rounded-full overflow-hidden">
               <div
@@ -141,7 +141,7 @@ export const ColorfulBentoGrid = ({
                   <span className="font-bold text-[#454ADE]">#{entry.rank}</span>
                   <span className="truncate font-semibold">{entry.name}</span>
                 </div>
-                <span className="font-bold shrink-0">{entry.weekly_score} pts</span>
+                <span className="font-bold shrink-0">{entry.weekly_score} Rs</span>
               </div>
             ))}
             {weeklyWinners.length === 0 && (
@@ -176,8 +176,8 @@ export const ColorfulBentoGrid = ({
             </span>
             <span className="text-xs font-medium text-[#222222]/60 text-center">
               {(playedCount > 0 || totalScore > 0) && myRank !== null
-                ? `Score: ${totalScore} pts`
-                : "Play your first quiz to get ranked"}
+                ? `Earned: ${totalScore} Rs`
+                : "Play your first test to get ranked"}
             </span>
           </div>
         </div>
@@ -188,11 +188,11 @@ export const ColorfulBentoGrid = ({
           className="overflow-hidden md:hover:scale-105 hover:shadow-[-6px_6px_32px_8px_rgba(192,192,192,0.25)] hover:-rotate-6 transition-all duration-200 ease-in-out relative bg-[#FF0F67]/20 min-h-[190px] sm:h-[330px] rounded-xl flex flex-col items-center justify-center gap-3 px-5 py-5 sm:py-6 cursor-pointer"
         >
           <p className="rotate-6 mb-1 text-xs sm:text-sm font-medium text-[#0A0A0A]">
-            {availableCount} Active Contests
+            {availableCount} Open Tests (24/7)
           </p>
           <h3 className="rotate-6 text-lg sm:text-2xl font-semibold text-center px-5 sm:px-6 py-2 bg-white/85 text-[#0A0A0A] rounded-full shadow-sm inline-flex items-center gap-2">
             <Zap className="w-4 h-4 text-[#FF0F67]" />
-            Play Quizzes
+            NEET Mock Tests
           </h3>
           <span className="text-xs font-medium text-[#222222]/60 mt-1 sm:mt-2 inline-flex items-center gap-1">
             Start a challenge <ArrowUpRight className="w-3.5 h-3.5" />
@@ -209,7 +209,7 @@ export const ColorfulBentoGrid = ({
           </p>
           <h3 className="-rotate-3 text-lg sm:text-2xl font-semibold text-center px-5 sm:px-6 py-2 bg-white/85 text-[#0A0A0A] rounded-full shadow-sm inline-flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-[#439775]" />
-            Quizzes Played
+            Tests Played
           </h3>
           <span className="text-xs font-medium text-[#222222]/60 mt-1 sm:mt-2 inline-flex items-center gap-1">
             View history <ArrowUpRight className="w-3.5 h-3.5" />
