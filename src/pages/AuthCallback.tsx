@@ -16,8 +16,33 @@ export default function AuthCallback() {
 
   useEffect(() => {
     let isMounted = true
+    let handled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let subscription: { unsubscribe: () => void } | undefined
+
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
+
+    const redirectWithError = (message: string) => {
+      if (!isMounted) return
+      setError(message)
+      setTimeout(() => {
+        if (isMounted) {
+          navigate('/student/login?error=' + encodeURIComponent(message), { replace: true })
+        }
+      }, 1500)
+    }
 
     const handleUserSession = async (sessionUser: any) => {
+      if (handled || !isMounted) return
+      handled = true
+      clearTimer()
+      subscription?.unsubscribe()
+
       try {
         const userId = sessionUser.id
         const userEmail = sessionUser.email || ''
@@ -44,7 +69,7 @@ export default function AuthCallback() {
         if (isMissingStudentDetails) {
           if (!isMounted) return
           setPendingUser({ id: userId, email: userEmail, role: resolvedRole })
-          setNameInput(profile?.name?.trim() || '')
+          setNameInput(profile?.name?.trim() || sessionUser.user_metadata?.full_name || sessionUser.user_metadata?.name || '')
           setAgeInput(profile?.age ? String(profile.age) : '')
           setCollegeInput(profile?.college?.trim() || '')
           setNeedsProfile(true)
@@ -61,17 +86,36 @@ export default function AuthCallback() {
         }
       } catch (err: any) {
         console.error('Callback error:', err)
-        if (isMounted) {
-          setError(err?.message || 'Authentication processing failed.')
-          setTimeout(() => {
-            navigate('/student/login?error=' + encodeURIComponent(err?.message || 'Login failed'), { replace: true })
-          }, 1500)
-        }
+        redirectWithError(err?.message || 'Authentication processing failed.')
       }
     }
 
     const processSession = async () => {
       try {
+        // Surface any OAuth provider error returned in query or hash
+        const searchParams = new URLSearchParams(window.location.search)
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+        const oauthErrorDesc =
+          searchParams.get('error_description') ||
+          hashParams.get('error_description') ||
+          searchParams.get('error') ||
+          hashParams.get('error')
+
+        if (oauthErrorDesc) {
+          redirectWithError(oauthErrorDesc)
+          return
+        }
+
+        // Listen for auth state changes first so we don't miss the callback event
+        const authListener = supabase.auth.onAuthStateChange(async (_event, newSession) => {
+          if (newSession?.user && isMounted && !handled) {
+            await handleUserSession(newSession.user)
+          }
+        })
+        subscription = authListener.data.subscription
+
+        // If PKCE code is present, exchange it explicitly if session isn't already ready
+        const code = searchParams.get('code')
         const { data: { session }, error: sessionError } = await supabase.auth.getSession()
 
         if (sessionError) {
@@ -83,29 +127,33 @@ export default function AuthCallback() {
           return
         }
 
-        const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, newSession) => {
-          if (newSession?.user && isMounted) {
-            subscription.unsubscribe()
-            await handleUserSession(newSession.user)
+        if (code && !handled) {
+          const { data: exchangeData, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code)
+          if (exchangeData?.session?.user && !handled) {
+            await handleUserSession(exchangeData.session.user)
+            return
           }
-        })
-
-        const timer = setTimeout(() => {
-          if (isMounted) {
-            subscription.unsubscribe()
-            setError('No active session found. Redirecting to login...')
-            navigate('/student/login?error=' + encodeURIComponent('Authentication session not found. Please try again.'), { replace: true })
+          if (exchangeError && !handled) {
+            // detectSessionInUrl may have already consumed the code; wait briefly for onAuthStateChange
+            const { data: retrySession } = await supabase.auth.getSession()
+            if (retrySession.session?.user) {
+              await handleUserSession(retrySession.session.user)
+              return
+            }
+            if (!handled) {
+              throw exchangeError
+            }
           }
-        }, 4000)
-
-        return () => clearTimeout(timer)
-      } catch (err: any) {
-        if (isMounted) {
-          setError(err?.message || 'Authentication failed.')
-          setTimeout(() => {
-            navigate('/student/login?error=' + encodeURIComponent(err?.message || 'Authentication failed'), { replace: true })
-          }, 1500)
         }
+
+        timer = setTimeout(() => {
+          if (isMounted && !handled) {
+            subscription?.unsubscribe()
+            redirectWithError('Authentication session not found. Please try again.')
+          }
+        }, 8000)
+      } catch (err: any) {
+        redirectWithError(err?.message || 'Authentication failed.')
       }
     }
 
@@ -113,6 +161,8 @@ export default function AuthCallback() {
 
     return () => {
       isMounted = false
+      clearTimer()
+      subscription?.unsubscribe()
     }
   }, [navigate])
 
