@@ -19,9 +19,14 @@ import {
 import { parsePastedQuestions, type ParsedQuestion } from '@/lib/question-parser'
 import { CommunityMessageCard } from '@/components/CommunityMessageCard'
 import {
+  fetchCommunityMessages,
+  sendCommunityMessage,
+  deleteCommunityMessage,
+  formatCommunitySenderLabel,
   fetchCommunityReactions,
   toggleCommunityReaction,
   applyOptimisticReaction,
+  type CommunityMessageRecord,
   type ReactionsByMessage,
 } from '@/lib/community'
 import BottomNavBar, { type NavItem } from '@/components/ui/bottom-nav-bar'
@@ -85,11 +90,13 @@ export default function AdminDashboard() {
   }>>([])
   const [loadingEditQuestions, setLoadingEditQuestions] = useState(false)
   const [savingRegrade, setSavingRegrade] = useState(false)
+  const [confirmDeleteQuizId, setConfirmDeleteQuizId] = useState<string | null>(null)
+  const [deletingQuizId, setDeletingQuizId] = useState<string | null>(null)
 
-  // Community Broadcast
+  // Community Chat & Broadcast
   const [broadcastMsg, setBroadcastMsg] = useState('')
   const [broadcasting, setBroadcasting] = useState(false)
-  const [recentMsgs, setRecentMsgs] = useState<any[]>([])
+  const [recentMsgs, setRecentMsgs] = useState<CommunityMessageRecord[]>([])
   const [broadcastReactions, setBroadcastReactions] = useState<ReactionsByMessage>({})
   const [reactionsFallback, setReactionsFallback] = useState(false)
   const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null)
@@ -110,7 +117,7 @@ export default function AdminDashboard() {
   const navItems: (NavItem & { tabId: AdminTab })[] = [
     { label: 'Overview', icon: Home, tabId: 'overview' },
     { label: 'Quizzes', icon: Zap, tabId: 'quizzes' },
-    { label: 'Broadcast', icon: MessageSquare, tabId: 'broadcast' },
+    { label: 'Community', icon: MessageSquare, tabId: 'broadcast' },
     { label: 'Users', icon: Users, tabId: 'users' },
     { label: 'Settings', icon: Settings, tabId: 'settings' },
   ]
@@ -139,21 +146,20 @@ export default function AdminDashboard() {
       setProfile(prof || { id: user.id, email: user.email, name: 'Admin', role: 'admin' })
 
       // Fetch Stats & Leaderboard
-      const [{ count: studentCount }, { count: quizCount }, lbData, { data: msgs }] = await Promise.all([
+      const [{ count: studentCount }, { count: quizCount }, lbData, msgsList] = await Promise.all([
         supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'student'),
         supabase.from('quizzes').select('*', { count: 'exact', head: true }),
         getLeaderboard(),
-        supabase.from('community_messages').select('*').order('created_at', { ascending: false }).limit(10),
+        fetchCommunityMessages(50, user.id, prof?.name || 'Admin', 'admin').catch(() => []),
       ])
 
       setStats({ students: studentCount || 0, quizzes: quizCount || 0 })
       setLeaderboard(lbData.top3)
       setAllRanked(lbData.allRanked)
-      const msgsList = msgs || []
       setRecentMsgs(msgsList)
       if (msgsList.length > 0) {
         const reactRes = await fetchCommunityReactions(
-          msgsList.map((m: any) => m.id),
+          msgsList.map(m => m.id),
           user.id,
           prof?.name || 'Admin'
         )
@@ -212,6 +218,14 @@ export default function AdminDashboard() {
     setReactionsFallback(reactRes.usingFallback)
   }, [])
 
+  const refreshAdminCommunity = useCallback(async () => {
+    const msgsList = await fetchCommunityMessages(50, profile?.id, profile?.name || 'Admin', 'admin').catch(() => [])
+    setRecentMsgs(msgsList)
+    if (msgsList.length > 0) {
+      await refreshBroadcastReactions(msgsList.map(m => m.id), profile?.id, profile?.name || 'Admin')
+    }
+  }, [profile?.id, profile?.name, refreshBroadcastReactions])
+
   const loadExistingQuizzes = useCallback(async () => {
     setLoadingExistingQuizzes(true)
     try {
@@ -219,7 +233,7 @@ export default function AdminDashboard() {
         .from('quizzes')
         .select('id, title, is_active, created_at')
         .order('created_at', { ascending: false })
-        .limit(15)
+        .limit(50)
       if (error) throw error
       setExistingQuizzes(data || [])
     } catch (err: any) {
@@ -309,10 +323,10 @@ export default function AdminDashboard() {
       loadExistingQuizzes()
     } else if ((currentTab === 'settings' || currentTab === 'users') && !loading) {
       loadAllStudents()
-    } else if (currentTab === 'broadcast' && !loading && recentMsgs.length > 0) {
-      refreshBroadcastReactions(recentMsgs.map(m => m.id), profile?.id, profile?.name || 'Admin')
+    } else if (currentTab === 'broadcast' && !loading) {
+      refreshAdminCommunity()
     }
-  }, [currentTab, loading, refreshAdminLeaderboard, loadExistingQuizzes, loadAllStudents, refreshBroadcastReactions, profile?.id, profile?.name])
+  }, [currentTab, loading, refreshAdminLeaderboard, loadExistingQuizzes, loadAllStudents, refreshAdminCommunity])
 
   useEffect(() => {
     const channel = supabase
@@ -326,10 +340,17 @@ export default function AdminDashboard() {
       )
       .on(
         'postgres_changes',
+        { event: '*', schema: 'public', table: 'community_messages' },
+        () => {
+          refreshAdminCommunity()
+        }
+      )
+      .on(
+        'postgres_changes',
         { event: '*', schema: 'public', table: 'community_reactions' },
         () => {
           if (recentMsgs.length > 0) {
-            refreshBroadcastReactions(recentMsgs.map(m => m.id), profile?.id)
+            refreshBroadcastReactions(recentMsgs.map(m => m.id), profile?.id, profile?.name || 'Admin')
           }
         }
       )
@@ -338,7 +359,7 @@ export default function AdminDashboard() {
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [refreshAdminLeaderboard, refreshBroadcastReactions, recentMsgs, profile?.id])
+  }, [refreshAdminLeaderboard, refreshAdminCommunity, refreshBroadcastReactions, recentMsgs, profile?.id, profile?.name])
 
   // Question Draft Helpers (1 to 200 questions for full NEET papers)
   const handleAddQuestion = () => {
@@ -493,6 +514,7 @@ export default function AdminDashboard() {
       setDurationMinutes(8)
       setQuestionList([createEmptyQuestion()])
       setStats(prev => ({ ...prev, quizzes: prev.quizzes + 1 }))
+      await loadExistingQuizzes()
     } catch (err: any) {
       showToast('error', err?.message || 'Failed to publish quiz.')
     } finally {
@@ -500,7 +522,37 @@ export default function AdminDashboard() {
     }
   }
 
-  // Broadcast Message
+  // Delete Quiz
+  const handleDeleteQuiz = async (quizId: string, quizTitle: string) => {
+    setDeletingQuizId(quizId)
+    try {
+      const { data: deletedRows, error } = await supabase
+        .from('quizzes')
+        .delete()
+        .eq('id', quizId)
+        .select('id')
+
+      if (error) throw error
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error('Could not delete quiz. Check admin permissions in Supabase.')
+      }
+
+      setExistingQuizzes(prev => prev.filter(q => q.id !== quizId))
+      if (editingQuizId === quizId) {
+        setEditingQuizId(null)
+        setEditingQuestions([])
+      }
+      setConfirmDeleteQuizId(null)
+      setStats(prev => ({ ...prev, quizzes: Math.max(0, prev.quizzes - 1) }))
+      showToast('success', `Deleted quiz "${quizTitle}".`)
+    } catch (err: any) {
+      showToast('error', err?.message || 'Failed to delete quiz.')
+    } finally {
+      setDeletingQuizId(null)
+    }
+  }
+
+  // Send Community / Broadcast Message
   const handleBroadcast = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!broadcastMsg.trim()) return
@@ -508,42 +560,34 @@ export default function AdminDashboard() {
     setBroadcasting(true)
     try {
       const { data: { user } } = await supabase.auth.getUser()
-      const { data: inserted, error } = await supabase.from('community_messages').insert({
-        sender_id: user?.id,
-        message: broadcastMsg.trim(),
-      }).select('*').single()
+      if (!user) throw new Error('Session expired. Please sign in again.')
 
-      if (error) throw error
+      const inserted = await sendCommunityMessage(
+        user.id,
+        broadcastMsg,
+        profile?.name || 'Admin',
+        'admin'
+      )
 
-      showToast('success', 'Announcement broadcast to all students.')
+      showToast('success', 'Message sent to community.')
       setBroadcastMsg('')
-      if (inserted) setRecentMsgs(prev => [inserted, ...prev])
+      setRecentMsgs(prev => [inserted, ...prev.filter(m => m.id !== inserted.id)])
     } catch (err: any) {
-      showToast('error', err?.message || 'Broadcast failed.')
+      showToast('error', err?.message || 'Failed to send message.')
     } finally {
       setBroadcasting(false)
     }
   }
 
-  // Delete Broadcast Message
+  // Delete Community Message
   const handleDeleteBroadcast = async (msgId: string) => {
     setDeletingMsgId(msgId)
     try {
-      const { data: deletedRows, error } = await supabase
-        .from('community_messages')
-        .delete()
-        .eq('id', msgId)
-        .select('id')
-
-      if (error) throw error
-      if (!deletedRows || deletedRows.length === 0) {
-        throw new Error('Delete blocked by database policy. Run 008_admin_delete_policies.sql in Supabase.')
-      }
-
+      await deleteCommunityMessage(msgId)
       setRecentMsgs(prev => prev.filter(m => m.id !== msgId))
-      showToast('success', 'Broadcast message deleted.')
+      showToast('success', 'Message deleted.')
     } catch (err: any) {
-      showToast('error', err?.message || 'Failed to delete broadcast.')
+      showToast('error', err?.message || 'Failed to delete message.')
     } finally {
       setDeletingMsgId(null)
     }
@@ -1124,10 +1168,10 @@ export default function AdminDashboard() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="-rotate-1 inline-block px-3.5 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-semibold mb-1">
-                      Fix Live Test Answers &amp; Rs
+                      Manage Live Tests (Edit / Delete)
                     </span>
                     <p className="text-xs text-[#222222]/70 font-medium">
-                      Update any question&apos;s correct option &amp; recalculate student scores
+                      Edit answer keys, recalculate student Rs, or delete any test
                     </p>
                   </div>
                   <button
@@ -1146,22 +1190,57 @@ export default function AdminDashboard() {
                   <div className="flex flex-col gap-2.5">
                     {existingQuizzes.map(qz => {
                       const isEditing = editingQuizId === qz.id
+                      const isConfirmDel = confirmDeleteQuizId === qz.id
+                      const isDeleting = deletingQuizId === qz.id
                       return (
                         <div key={qz.id} className="rounded-xl bg-white/90 p-3.5 flex flex-col gap-3">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="text-sm font-bold text-[#0A0A0A] truncate">{qz.title}</div>
                               <div className="text-[11px] text-[#222222]/60">
                                 {new Date(qz.created_at).toLocaleString()}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditQuiz(qz.id)}
-                              className="px-3.5 py-1.5 rounded-full bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white text-xs font-bold cursor-pointer shrink-0 transition-colors"
-                            >
-                              {isEditing ? 'Close' : 'Edit Answers'}
-                            </button>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditQuiz(qz.id)}
+                                className="px-3.5 py-1.5 rounded-full bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white text-xs font-bold cursor-pointer shrink-0 transition-colors"
+                              >
+                                {isEditing ? 'Close' : 'Edit Answers'}
+                              </button>
+                              {isConfirmDel ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => handleDeleteQuiz(qz.id, qz.title)}
+                                    className="px-3 py-1.5 rounded-full bg-[#FF0F67] hover:opacity-90 text-white text-xs font-bold cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                                  >
+                                    {isDeleting ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Confirm'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isDeleting}
+                                    onClick={() => setConfirmDeleteQuizId(null)}
+                                    className="px-2.5 py-1.5 rounded-full bg-[#f0f0f0] hover:bg-[#e5e5e5] text-[#0A0A0A] text-xs font-semibold cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteQuizId(qz.id)}
+                                  title={`Delete ${qz.title}`}
+                                  aria-label={`Delete ${qz.title}`}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FF0F67]/15 hover:bg-[#FF0F67]/25 text-[#FF0F67] text-xs font-bold cursor-pointer transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Delete
+                                </button>
+                              )}
+                            </div>
                           </div>
 
                           {isEditing && (
@@ -1259,15 +1338,15 @@ export default function AdminDashboard() {
               className="flex flex-col gap-5 max-w-2xl mx-auto"
             >
               <div>
-                <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Broadcast Announcement</h2>
-                <p className="text-xs text-[#222222]/60 mt-1">Post updates to student community feed</p>
+                <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Community Chat &amp; Broadcast</h2>
+                <p className="text-xs text-[#222222]/60 mt-1">Two-way messages — send announcements and reply to students</p>
               </div>
 
               <form onSubmit={handleBroadcast} className="flex flex-col gap-3 rounded-xl p-5 bg-[#454ADE]/15">
                 <textarea
                   rows={3}
                   className="w-full bg-white rounded-xl p-4 text-sm text-[#0A0A0A] placeholder-[#222222]/40 outline-none focus:ring-2 focus:ring-[#454ADE] resize-none"
-                  placeholder="Type an announcement to broadcast..."
+                  placeholder="Write an announcement or reply to students..."
                   value={broadcastMsg}
                   onChange={e => setBroadcastMsg(e.target.value)}
                 />
@@ -1276,20 +1355,20 @@ export default function AdminDashboard() {
                   disabled={broadcasting || !broadcastMsg.trim()}
                   className="py-3 rounded-full font-semibold text-sm bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white cursor-pointer disabled:opacity-40 transition-colors"
                 >
-                  {broadcasting ? 'Posting...' : 'Send Broadcast'}
+                  {broadcasting ? 'Sending...' : 'Send Message'}
                 </button>
               </form>
 
               <div className="flex flex-col gap-3 mt-2">
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs uppercase font-bold text-[#222222]/60">Recent Broadcasts</h4>
+                  <h4 className="text-xs uppercase font-bold text-[#222222]/60">Community Messages</h4>
                   {recentMsgs.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => refreshBroadcastReactions(recentMsgs.map(m => m.id), profile?.id)}
+                      onClick={() => refreshAdminCommunity()}
                       className="text-[11px] font-semibold text-[#454ADE] hover:underline cursor-pointer"
                     >
-                      Refresh Reactions
+                      Refresh Messages
                     </button>
                   )}
                 </div>
@@ -1305,6 +1384,9 @@ export default function AdminDashboard() {
                     message={m.message}
                     createdAt={m.created_at}
                     bgClass={idx % 2 === 0 ? 'bg-[#FFF07C]/25' : 'bg-[#f0f0f0]'}
+                    senderLabel={formatCommunitySenderLabel(m, profile?.id)}
+                    senderRole={m.sender_role}
+                    isSelf={Boolean(profile?.id && m.sender_id === profile.id)}
                     reactions={broadcastReactions[m.id] || []}
                     canReact={Boolean(profile?.id)}
                     onToggleReaction={handleAdminToggleReaction}
@@ -1314,7 +1396,7 @@ export default function AdminDashboard() {
                 ))}
                 {recentMsgs.length === 0 && (
                   <p className="text-xs text-[#222222]/55 text-center py-6 bg-[#f0f0f0] rounded-xl">
-                    No broadcasts yet.
+                    No messages yet.
                   </p>
                 )}
               </div>

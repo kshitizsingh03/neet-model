@@ -377,12 +377,141 @@ export function setCommunityLastSeen(userId: string, isoTimestamp: string) {
   }
 }
 
-export function getUnreadCommunityMessages<T extends { id: string; created_at: string }>(
+export function getUnreadCommunityMessages<T extends { id: string; created_at: string; sender_id?: string }>(
   messages: T[],
-  lastSeenIso: string | null
+  lastSeenIso: string | null,
+  currentUserId?: string
 ): T[] {
-  if (!lastSeenIso) return messages
+  const incoming = currentUserId
+    ? messages.filter(m => m.sender_id !== currentUserId)
+    : messages
+  if (!lastSeenIso) return incoming
   const lastSeenMs = new Date(lastSeenIso).getTime()
-  if (Number.isNaN(lastSeenMs)) return messages
-  return messages.filter(m => new Date(m.created_at).getTime() > lastSeenMs)
+  if (Number.isNaN(lastSeenMs)) return incoming
+  return incoming.filter(m => new Date(m.created_at).getTime() > lastSeenMs)
+}
+
+export interface CommunityMessageRecord {
+  id: string
+  sender_id: string
+  message: string
+  created_at: string
+  sender_name?: string
+  sender_role?: 'admin' | 'student' | string
+}
+
+export async function fetchCommunityMessages(
+  limit = 50,
+  currentUserId?: string,
+  currentUserName?: string,
+  currentUserRole?: string
+): Promise<CommunityMessageRecord[]> {
+  const { data: rpcData, error: rpcError } = await supabase.rpc(
+    'get_community_messages_with_sender',
+    { p_limit: limit }
+  )
+
+  if (!rpcError && Array.isArray(rpcData)) {
+    return rpcData as CommunityMessageRecord[]
+  }
+
+  // Fallback with profiles join if migration RPC is not installed yet
+  const { data: joinedData, error: joinedError } = await supabase
+    .from('community_messages')
+    .select('id, sender_id, message, created_at, profiles(name, email, role)')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+
+  if (!joinedError && Array.isArray(joinedData)) {
+    return joinedData.map((row: any) => {
+      const prof = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles
+      const name =
+        prof?.name?.trim() ||
+        (prof?.email ? String(prof.email).split('@')[0] : undefined) ||
+        (row.sender_id === currentUserId ? currentUserName?.trim() : undefined) ||
+        'Member'
+      return {
+        id: row.id,
+        sender_id: row.sender_id,
+        message: row.message,
+        created_at: row.created_at,
+        sender_name: name,
+        sender_role: prof?.role || (row.sender_id === currentUserId ? currentUserRole : 'student'),
+      }
+    })
+  }
+
+  // Plain fallback if profiles join is blocked by RLS
+  const { data: plainData } = await supabase
+    .from('community_messages')
+    .select('id, sender_id, message, created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+
+  return (plainData || []).map((row: any) => ({
+    id: row.id,
+    sender_id: row.sender_id,
+    message: row.message,
+    created_at: row.created_at,
+    sender_name:
+      row.sender_id === currentUserId
+        ? currentUserName?.trim() || 'You'
+        : 'Member',
+    sender_role:
+      row.sender_id === currentUserId
+        ? currentUserRole || 'student'
+        : 'student',
+  }))
+}
+
+export async function sendCommunityMessage(
+  senderId: string,
+  text: string,
+  senderName?: string,
+  senderRole?: string
+): Promise<CommunityMessageRecord> {
+  const { data, error } = await supabase
+    .from('community_messages')
+    .insert({
+      sender_id: senderId,
+      message: text.trim(),
+    })
+    .select('id, sender_id, message, created_at')
+    .single()
+
+  if (error) throw error
+
+  return {
+    ...(data as CommunityMessageRecord),
+    sender_name: senderName?.trim() || (senderRole === 'admin' ? 'Admin' : 'You'),
+    sender_role: senderRole || 'student',
+  }
+}
+
+export async function deleteCommunityMessage(messageId: string): Promise<void> {
+  const { data: deletedRows, error } = await supabase
+    .from('community_messages')
+    .delete()
+    .eq('id', messageId)
+    .select('id')
+
+  if (error) throw error
+  if (!deletedRows || deletedRows.length === 0) {
+    throw new Error('Delete blocked by database policy. Run supabase_two_way_community.sql in Supabase.')
+  }
+}
+
+export function formatCommunitySenderLabel(
+  msg: Pick<CommunityMessageRecord, 'sender_id' | 'sender_name' | 'sender_role'>,
+  currentUserId?: string
+): string {
+  const isSelf = Boolean(currentUserId && msg.sender_id === currentUserId)
+  if (msg.sender_role === 'admin') {
+    const name = msg.sender_name?.trim()
+    return name && name.toLowerCase() !== 'admin'
+      ? `${name} (Admin)`
+      : 'NEET Preparation Admin'
+  }
+  const baseName = msg.sender_name?.trim() || 'Student'
+  return isSelf ? `${baseName} (You)` : baseName
 }

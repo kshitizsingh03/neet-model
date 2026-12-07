@@ -15,19 +15,24 @@ import {
   Home, Zap, MessageSquare, Trophy, 
   CheckCircle2, XCircle, Loader2, Sparkles, LogOut, 
   Mail, Shield, ChevronRight, User, Clock, AlertCircle, Phone,
-  Flag, RotateCcw, LayoutGrid, FileText
+  Flag, RotateCcw, LayoutGrid, FileText, Send
 } from 'lucide-react'
 import BottomNavBar, { type NavItem } from '@/components/ui/bottom-nav-bar'
 import { AlertCard } from '@/components/ui/card-8'
 import { ColorfulBentoGrid } from '@/components/ui/colorful-bento-grid'
 import { CommunityMessageCard } from '@/components/CommunityMessageCard'
 import {
+  fetchCommunityMessages,
+  sendCommunityMessage,
+  deleteCommunityMessage,
+  formatCommunitySenderLabel,
   fetchCommunityReactions,
   toggleCommunityReaction,
   applyOptimisticReaction,
   getCommunityLastSeen,
   setCommunityLastSeen,
   getUnreadCommunityMessages,
+  type CommunityMessageRecord,
   type ReactionsByMessage,
 } from '@/lib/community'
 
@@ -73,15 +78,7 @@ interface Question {
   correct_option: number
 }
 
-interface CommunityMsg {
-  id: string
-  message: string
-  created_at: string
-  sender?: {
-    name?: string
-    email?: string
-  }
-}
+type CommunityMsg = CommunityMessageRecord
 
 export default function StudentDashboard() {
   const navigate = useNavigate()
@@ -128,6 +125,10 @@ export default function StudentDashboard() {
 
   // Community
   const [communityMessages, setCommunityMessages] = useState<CommunityMsg[]>([])
+  const [communityDraft, setCommunityDraft] = useState('')
+  const [sendingCommunityMsg, setSendingCommunityMsg] = useState(false)
+  const [communityError, setCommunityError] = useState('')
+  const [deletingCommunityMsgId, setDeletingCommunityMsgId] = useState<string | null>(null)
   const [reactionsMap, setReactionsMap] = useState<ReactionsByMessage>({})
   const [unreadCount, setUnreadCount] = useState(0)
   const [newlyOpenedMsgIds, setNewlyOpenedMsgIds] = useState<Set<string>>(new Set())
@@ -180,18 +181,14 @@ export default function StudentDashboard() {
         setNeedsProfileCompletion(false)
         setShowWelcome(false)
 
-        const [weeklyTop3, qzRes, msgsRes] = await Promise.all([
+        const [weeklyTop3, qzRes, initialMsgs] = await Promise.all([
           getWeeklyLeaderboard().catch(() => []),
           supabase
             .from('quizzes')
             .select('id, title, duration_minutes, created_at')
             .eq('is_active', true)
             .order('created_at', { ascending: false }),
-          supabase
-            .from('community_messages')
-            .select('id, message, created_at')
-            .order('created_at', { ascending: false })
-            .limit(20),
+          fetchCommunityMessages(50, 'guest', guestProf.name, 'student').catch(() => []),
         ])
 
         setLeaderboard({
@@ -200,7 +197,6 @@ export default function StudentDashboard() {
           myScore: 0,
         })
         setQuizzes(mapQuizList(qzRes.data, [], 'guest'))
-        const initialMsgs = msgsRes.data || []
         setCommunityMessages(initialMsgs)
         if (initialMsgs.length > 0) {
           prevLatestMsgIdRef.current = initialMsgs[0].id
@@ -253,7 +249,7 @@ export default function StudentDashboard() {
       }
 
       // Fetch weekly leaderboard + quizzes + messages
-      const [weeklyTop3, myWeekly, qzRes, attemptsRes, msgsRes] = await Promise.all([
+      const [weeklyTop3, myWeekly, qzRes, attemptsRes, initialMsgs] = await Promise.all([
         getWeeklyLeaderboard().catch(() => []),
         getMyWeeklyRank(user.id).catch(() => null),
         supabase
@@ -265,11 +261,7 @@ export default function StudentDashboard() {
           .from('attempts')
           .select('id, quiz_id, score, result_revealed')
           .eq('student_id', user.id),
-        supabase
-          .from('community_messages')
-          .select('id, message, created_at')
-          .order('created_at', { ascending: false })
-          .limit(20),
+        fetchCommunityMessages(50, user.id, currentProf.name, currentProf.role).catch(() => []),
       ])
 
       setLeaderboard({
@@ -279,13 +271,12 @@ export default function StudentDashboard() {
       })
 
       setQuizzes(mapQuizList(qzRes.data, attemptsRes.data, user.id))
-      const initialMsgs = msgsRes.data || []
       setCommunityMessages(initialMsgs)
 
       if (initialMsgs.length > 0) {
         prevLatestMsgIdRef.current = initialMsgs[0].id
         const lastSeen = getCommunityLastSeen(user.id)
-        const unread = getUnreadCommunityMessages(initialMsgs, lastSeen)
+        const unread = getUnreadCommunityMessages(initialMsgs, lastSeen, user.id)
         setUnreadCount(unread.length)
         const reactRes = await fetchCommunityReactions(
           initialMsgs.map(m => m.id),
@@ -331,13 +322,7 @@ export default function StudentDashboard() {
   }, [mapQuizList])
 
   const refreshCommunity = useCallback(async (studentId: string, activeTab: TabId) => {
-    const { data: msgs } = await supabase
-      .from('community_messages')
-      .select('id, message, created_at')
-      .order('created_at', { ascending: false })
-      .limit(20)
-
-    const list = msgs || []
+    const list = await fetchCommunityMessages(50, studentId, profile?.name, profile?.role).catch(() => [])
     setCommunityMessages(list)
 
     if (list.length > 0) {
@@ -354,7 +339,7 @@ export default function StudentDashboard() {
         setUnreadCount(0)
       } else {
         const lastSeen = getCommunityLastSeen(studentId)
-        const unread = getUnreadCommunityMessages(list, lastSeen)
+        const unread = getUnreadCommunityMessages(list, lastSeen, studentId)
         setUnreadCount(unread.length)
 
         if (prevLatestMsgIdRef.current && prevLatestMsgIdRef.current !== latest.id && unread.length > 0) {
@@ -366,7 +351,49 @@ export default function StudentDashboard() {
     } else {
       setUnreadCount(0)
     }
-  }, [profile?.name])
+  }, [profile?.name, profile?.role])
+
+  const handleSendCommunityMessage = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!communityDraft.trim()) return
+    if (!profile?.id || profile.id === 'guest') {
+      setCommunityError('Sign in to send messages in Community.')
+      return
+    }
+    setSendingCommunityMsg(true)
+    setCommunityError('')
+    try {
+      const inserted = await sendCommunityMessage(
+        profile.id,
+        communityDraft,
+        profile.name,
+        profile.role || 'student'
+      )
+      setCommunityDraft('')
+      setCommunityMessages(prev => [inserted, ...prev.filter(m => m.id !== inserted.id)])
+      setCommunityLastSeen(profile.id, inserted.created_at)
+      prevLatestMsgIdRef.current = inserted.id
+    } catch (err: any) {
+      setCommunityError(
+        err?.message || 'Failed to send message. Make sure supabase_two_way_community.sql is applied.'
+      )
+    } finally {
+      setSendingCommunityMsg(false)
+    }
+  }
+
+  const handleDeleteOwnCommunityMessage = async (msgId: string) => {
+    setDeletingCommunityMsgId(msgId)
+    setCommunityError('')
+    try {
+      await deleteCommunityMessage(msgId)
+      setCommunityMessages(prev => prev.filter(m => m.id !== msgId))
+    } catch (err: any) {
+      setCommunityError(err?.message || 'Failed to delete message.')
+    } finally {
+      setDeletingCommunityMsgId(null)
+    }
+  }
 
   const handleToggleReaction = useCallback(
     async (messageId: string, emoji: string, currentlyReacted: boolean) => {
@@ -402,7 +429,7 @@ export default function StudentDashboard() {
     if (currentTab === 'community') {
       setLiveCommunityToast(0)
       const lastSeen = getCommunityLastSeen(profile.id)
-      const unread = getUnreadCommunityMessages(communityMessages, lastSeen)
+      const unread = getUnreadCommunityMessages(communityMessages, lastSeen, profile.id)
       if (unread.length > 0) {
         setNewlyOpenedMsgIds(new Set(unread.map(m => m.id)))
       }
@@ -999,8 +1026,8 @@ export default function StudentDashboard() {
             </span>
             <span>
               {liveCommunityToast === 1
-                ? '1 new broadcast message — Tap to view'
-                : `${liveCommunityToast} new broadcast messages — Tap to view`}
+                ? '1 new community message — Tap to view'
+                : `${liveCommunityToast} new community messages — Tap to view`}
             </span>
           </motion.button>
         )}
@@ -1629,8 +1656,8 @@ export default function StudentDashboard() {
             >
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Official Announcements</h2>
-                  <p className="text-xs md:text-sm text-[#222222]/60 mt-1">Updates from NEET Preparation Instructors — React &amp; copy shared links</p>
+                  <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Community Chat</h2>
+                  <p className="text-xs md:text-sm text-[#222222]/60 mt-1">Message Admin &amp; students directly — ask doubts, share links &amp; react</p>
                 </div>
                 {communityMessages.length > 0 && (
                   <span className="px-3 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-[11px] font-bold shrink-0">
@@ -1639,9 +1666,55 @@ export default function StudentDashboard() {
                 )}
               </div>
 
+              {profile?.id && profile.id !== 'guest' ? (
+                <form
+                  onSubmit={handleSendCommunityMessage}
+                  className="rounded-2xl p-4 bg-[#454ADE]/12 border border-[#454ADE]/20 flex flex-col gap-3"
+                >
+                  <textarea
+                    rows={2}
+                    value={communityDraft}
+                    onChange={e => setCommunityDraft(e.target.value)}
+                    onKeyDown={e => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && communityDraft.trim() && !sendingCommunityMsg) {
+                        e.preventDefault()
+                        handleSendCommunityMessage(e as any)
+                      }
+                    }}
+                    placeholder="Write a message to Admin & Community..."
+                    className="w-full bg-white rounded-xl p-3.5 text-sm text-[#0A0A0A] placeholder-[#222222]/40 outline-none focus:ring-2 focus:ring-[#454ADE] resize-none"
+                  />
+                  {communityError && (
+                    <p className="text-xs font-semibold text-[#FF0F67]">{communityError}</p>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#222222]/55 font-medium">
+                      Posting as {profile?.name || 'Student'}
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={sendingCommunityMsg || !communityDraft.trim()}
+                      className="inline-flex items-center gap-2 px-5 py-2 rounded-full font-semibold text-xs bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white cursor-pointer disabled:opacity-40 transition-colors"
+                    >
+                      {sendingCommunityMsg ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      {sendingCommunityMsg ? 'Sending...' : 'Send Message'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="rounded-xl px-4 py-3 bg-[#f0f0f0] text-xs font-medium text-[#222222]/70">
+                  Sign in as a student to send messages in Community.
+                </div>
+              )}
+
               <div className="flex flex-col gap-4">
                 {communityMessages.map((m, idx) => {
                   const bgs = ['bg-[#454ADE]/15', 'bg-[#439775]/15', 'bg-[#FFF07C]/25', 'bg-[#f0f0f0]']
+                  const isOwn = Boolean(profile?.id && m.sender_id === profile.id)
                   return (
                     <CommunityMessageCard
                       key={m.id}
@@ -1649,16 +1722,21 @@ export default function StudentDashboard() {
                       message={m.message}
                       createdAt={m.created_at}
                       bgClass={bgs[idx % bgs.length]}
+                      senderLabel={formatCommunitySenderLabel(m, profile?.id)}
+                      senderRole={m.sender_role}
+                      isSelf={isOwn}
                       isNew={newlyOpenedMsgIds.has(m.id)}
                       reactions={reactionsMap[m.id] || []}
                       canReact={Boolean(profile?.id)}
                       onToggleReaction={handleToggleReaction}
+                      onDelete={isOwn ? handleDeleteOwnCommunityMessage : undefined}
+                      deleting={deletingCommunityMsgId === m.id}
                     />
                   )
                 })}
                 {communityMessages.length === 0 && (
                   <div className="text-center py-12 rounded-xl bg-[#f0f0f0] text-[#222222]/60 text-sm font-medium">
-                    No announcements broadcast yet.
+                    No messages yet. Start the conversation!
                   </div>
                 )}
               </div>

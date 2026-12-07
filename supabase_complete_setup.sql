@@ -290,18 +290,20 @@ CREATE POLICY "attempts_admin_read_all"
   ON public.attempts FOR SELECT
   USING (public.get_my_role() = 'admin');
 
--- community_messages
-DROP POLICY IF EXISTS "community_admin_insert" ON public.community_messages;
-DROP POLICY IF EXISTS "community_admin_delete" ON public.community_messages;
-DROP POLICY IF EXISTS "community_all_read"     ON public.community_messages;
+-- community_messages (Two-way messaging: both students & admins can post and read)
+DROP POLICY IF EXISTS "community_admin_insert"          ON public.community_messages;
+DROP POLICY IF EXISTS "community_authenticated_insert"  ON public.community_messages;
+DROP POLICY IF EXISTS "community_admin_delete"          ON public.community_messages;
+DROP POLICY IF EXISTS "community_owner_or_admin_delete" ON public.community_messages;
+DROP POLICY IF EXISTS "community_all_read"              ON public.community_messages;
 
-CREATE POLICY "community_admin_insert"
+CREATE POLICY "community_authenticated_insert"
   ON public.community_messages FOR INSERT
-  WITH CHECK (public.get_my_role() = 'admin' AND sender_id = auth.uid());
+  WITH CHECK (auth.role() = 'authenticated' AND sender_id = auth.uid());
 
-CREATE POLICY "community_admin_delete"
+CREATE POLICY "community_owner_or_admin_delete"
   ON public.community_messages FOR DELETE
-  USING (public.get_my_role() = 'admin');
+  USING (public.get_my_role() = 'admin' OR auth.uid() = sender_id);
 
 CREATE POLICY "community_all_read"
   ON public.community_messages FOR SELECT
@@ -818,6 +820,34 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.get_community_messages_with_sender(p_limit integer DEFAULT 50)
+RETURNS TABLE (
+  id uuid,
+  sender_id uuid,
+  message text,
+  created_at timestamptz,
+  sender_name text,
+  sender_role text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    cm.id,
+    cm.sender_id,
+    cm.message,
+    cm.created_at,
+    COALESCE(NULLIF(TRIM(p.name), ''), split_part(p.email, '@', 1), 'Student') AS sender_name,
+    COALESCE(p.role, 'student') AS sender_role
+  FROM public.community_messages cm
+  LEFT JOIN public.profiles p ON p.id = cm.sender_id
+  WHERE auth.role() = 'authenticated'
+  ORDER BY cm.created_at DESC
+  LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 50), 200));
+$$;
+
 CREATE OR REPLACE FUNCTION public.get_community_reactions_with_names(p_message_ids uuid[])
 RETURNS TABLE (
   id uuid,
@@ -869,4 +899,5 @@ GRANT EXECUTE ON FUNCTION public.award_bonus_points(uuid, integer, text) TO auth
 GRANT EXECUTE ON FUNCTION public.get_all_students_with_scores() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_delete_student(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_regrade_quiz(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_community_messages_with_sender(integer) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_community_reactions_with_names(uuid[]) TO authenticated;

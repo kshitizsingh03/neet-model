@@ -24,6 +24,8 @@ interface CommunityMessageCardProps {
   createdAt: string
   bgClass?: string
   senderLabel?: string
+  senderRole?: string
+  isSelf?: boolean
   isNew?: boolean
   reactions?: EmojiCount[]
   canReact?: boolean
@@ -46,6 +48,8 @@ export function CommunityMessageCard({
   createdAt,
   bgClass = 'bg-[#454ADE]/15',
   senderLabel = 'NEET Preparation Admin',
+  senderRole = 'admin',
+  isSelf = false,
   isNew = false,
   reactions = [],
   canReact = true,
@@ -141,7 +145,15 @@ export function CommunityMessageCard({
       {/* Top Row: Sender + NEW Badge + Timestamp */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="-rotate-2 text-[11px] font-semibold px-3.5 py-1 rounded-full bg-[#0A0A0A]/90 text-white uppercase tracking-wider">
+          <span
+            className={`-rotate-2 text-[11px] font-semibold px-3.5 py-1 rounded-full uppercase tracking-wider ${
+              senderRole === 'admin'
+                ? 'bg-[#0A0A0A]/90 text-white'
+                : isSelf
+                  ? 'bg-[#439775] text-white'
+                  : 'bg-[#454ADE] text-white'
+            }`}
+          >
             {senderLabel}
           </span>
           {isNew && (
@@ -188,8 +200,8 @@ export function CommunityMessageCard({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                title="Delete broadcast"
-                aria-label="Delete broadcast"
+                title="Delete message"
+                aria-label="Delete message"
                 className="w-7 h-7 rounded-full bg-white/80 hover:bg-[#FF0F67]/15 text-[#FF0F67] flex items-center justify-center cursor-pointer transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
