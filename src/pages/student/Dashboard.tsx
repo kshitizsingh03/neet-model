@@ -67,6 +67,10 @@ interface Quiz {
   isToday?: boolean
   attempted?: boolean
   attemptId?: string | null
+  attemptCount?: number
+  allowedAttempts?: number
+  remainingAttempts?: number
+  bestScore?: number | null
   resultRevealed?: boolean
   score?: number | null
 }
@@ -149,21 +153,63 @@ export default function StudentDashboard() {
 
   const currentTab = navItems[activeTabIdx]?.tabId || 'home'
 
-  const mapQuizList = useCallback((qzList: any[] | null, attempts: any[] | null, studentId: string): Quiz[] => {
-    const attemptMap = new Map(attempts?.map(a => [a.quiz_id, a]) || [])
-    return (qzList || []).map(q => {
-      const attempt = attemptMap.get(q.id)
-      const localStarted = localStorage.getItem(`quiz_started_${q.id}_${studentId}`) === 'true'
-      return {
-        ...q,
-        isToday: true,
-        attempted: Boolean(attempt) || localStarted,
-        attemptId: attempt?.id ?? null,
-        resultRevealed: Boolean(attempt),
-        score: attempt?.score ?? null,
+  const mapQuizList = useCallback(
+    (qzList: any[] | null, attempts: any[] | null, grants: any[] | null, studentId: string): Quiz[] => {
+      const attemptsByQuiz = new Map<string, any[]>()
+      for (const a of attempts || []) {
+        const list = attemptsByQuiz.get(a.quiz_id) || []
+        list.push(a)
+        attemptsByQuiz.set(a.quiz_id, list)
       }
-    })
-  }, [])
+
+      const grantMap = new Map((grants || []).map(g => [g.quiz_id, g]))
+
+      return (qzList || []).map(q => {
+        const quizAttempts = attemptsByQuiz.get(q.id) || []
+        const latestAttempt = quizAttempts[0]
+        const usedCount = quizAttempts.length
+        const grant = grantMap.get(q.id)
+        const extraAttempts = Number(grant?.extra_attempts ?? 0)
+        const allowedAttempts = 1 + Math.max(0, extraAttempts)
+        const lastResetMs = grant?.last_reset_at ? new Date(grant.last_reset_at).getTime() : 0
+
+        const localStartedAt = Number(localStorage.getItem(`quiz_started_at_${q.id}_${studentId}`) || 0)
+        const legacyLocalStarted = localStorage.getItem(`quiz_started_${q.id}_${studentId}`) === 'true'
+        let localStartedCount = Number(localStorage.getItem(`quiz_started_count_${q.id}_${studentId}`) || 0)
+        if (localStartedCount === 0 && legacyLocalStarted) {
+          localStartedCount = 1
+        }
+
+        if (lastResetMs > 0 && lastResetMs > localStartedAt) {
+          localStorage.removeItem(`quiz_started_${q.id}_${studentId}`)
+          localStorage.removeItem(`quiz_started_count_${q.id}_${studentId}`)
+          localStorage.removeItem(`quiz_started_at_${q.id}_${studentId}`)
+          localStartedCount = usedCount
+        }
+
+        const effectiveUsed = Math.max(usedCount, localStartedCount)
+        const remainingAttempts = Math.max(0, allowedAttempts - effectiveUsed)
+        const bestScore =
+          quizAttempts.length > 0
+            ? Math.max(...quizAttempts.map(a => Number(a.score ?? 0)))
+            : null
+
+        return {
+          ...q,
+          isToday: true,
+          attempted: remainingAttempts <= 0,
+          attemptId: latestAttempt?.id ?? null,
+          attemptCount: usedCount,
+          allowedAttempts,
+          remainingAttempts,
+          bestScore,
+          resultRevealed: Boolean(latestAttempt),
+          score: latestAttempt?.score ?? null,
+        }
+      })
+    },
+    []
+  )
 
   useEffect(() => {
     const init = async () => {
@@ -196,7 +242,7 @@ export default function StudentDashboard() {
           myRank: null,
           myScore: 0,
         })
-        setQuizzes(mapQuizList(qzRes.data, [], 'guest'))
+        setQuizzes(mapQuizList(qzRes.data, [], [], 'guest'))
         setCommunityMessages(initialMsgs)
         if (initialMsgs.length > 0) {
           prevLatestMsgIdRef.current = initialMsgs[0].id
@@ -248,8 +294,8 @@ export default function StudentDashboard() {
         setShowWelcome(false)
       }
 
-      // Fetch weekly leaderboard + quizzes + messages
-      const [weeklyTop3, myWeekly, qzRes, attemptsRes, initialMsgs] = await Promise.all([
+      // Fetch weekly leaderboard + quizzes + attempts + extra grants + messages
+      const [weeklyTop3, myWeekly, qzRes, attemptsRes, grantsRes, initialMsgs] = await Promise.all([
         getWeeklyLeaderboard().catch(() => []),
         getMyWeeklyRank(user.id).catch(() => null),
         supabase
@@ -259,7 +305,12 @@ export default function StudentDashboard() {
           .order('created_at', { ascending: false }),
         supabase
           .from('attempts')
-          .select('id, quiz_id, score, result_revealed')
+          .select('id, quiz_id, score, result_revealed, created_at')
+          .eq('student_id', user.id)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('quiz_attempt_grants')
+          .select('quiz_id, extra_attempts, last_reset_at')
           .eq('student_id', user.id),
         fetchCommunityMessages(50, user.id, currentProf.name, currentProf.role).catch(() => []),
       ])
@@ -270,7 +321,7 @@ export default function StudentDashboard() {
         myScore: myWeekly?.weekly_score ?? currentProf.total_score ?? 0,
       })
 
-      setQuizzes(mapQuizList(qzRes.data, attemptsRes.data, user.id))
+      setQuizzes(mapQuizList(qzRes.data, attemptsRes.data, grantsRes.error ? [] : grantsRes.data, user.id))
       setCommunityMessages(initialMsgs)
 
       if (initialMsgs.length > 0) {
@@ -304,7 +355,7 @@ export default function StudentDashboard() {
   }, [])
 
   const refreshQuizzes = useCallback(async (studentId: string) => {
-    const [{ data: qzList }, { data: attempts }] = await Promise.all([
+    const [{ data: qzList }, { data: attempts }, grantsRes] = await Promise.all([
       supabase
         .from('quizzes')
         .select('id, title, duration_minutes, created_at')
@@ -314,11 +365,18 @@ export default function StudentDashboard() {
         ? Promise.resolve({ data: [] as any[] })
         : supabase
             .from('attempts')
-            .select('id, quiz_id, score, result_revealed')
+            .select('id, quiz_id, score, result_revealed, created_at')
+            .eq('student_id', studentId)
+            .order('created_at', { ascending: false }),
+      studentId === 'guest'
+        ? Promise.resolve({ data: [] as any[], error: null })
+        : supabase
+            .from('quiz_attempt_grants')
+            .select('quiz_id, extra_attempts, last_reset_at')
             .eq('student_id', studentId),
     ])
 
-    setQuizzes(mapQuizList(qzList, attempts, studentId))
+    setQuizzes(mapQuizList(qzList, attempts, grantsRes.error ? [] : grantsRes.data, studentId))
   }, [mapQuizList])
 
   const refreshCommunity = useCallback(async (studentId: string, activeTab: TabId) => {
@@ -455,6 +513,20 @@ export default function StudentDashboard() {
           refreshQuizzes(profile.id)
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'quiz_attempt_grants', filter: `student_id=eq.${profile.id}` },
+        () => {
+          refreshQuizzes(profile.id)
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'attempts', filter: `student_id=eq.${profile.id}` },
+        () => {
+          refreshQuizzes(profile.id)
+        }
+      )
       .subscribe()
 
     const leaderboardChannel = supabase
@@ -581,6 +653,7 @@ export default function StudentDashboard() {
     // Open 24/7 anytime: allow any active test regardless of date/time window
     try {
       let remainingSeconds = (quiz.duration_minutes || 8) * 60
+      let serverUsedCount = quiz.attemptCount ?? 0
       if (profile.id !== 'guest') {
         const startRes = await startQuizAttempt(quiz.id).catch(() => null)
         if (startRes && !startRes.allowed) {
@@ -595,8 +668,13 @@ export default function StudentDashboard() {
             refreshQuizzes(profile.id)
             return
           }
-        } else if (startRes?.remaining_seconds) {
-          remainingSeconds = startRes.remaining_seconds
+        } else {
+          if (typeof startRes?.used_attempts === 'number') {
+            serverUsedCount = startRes.used_attempts
+          }
+          if (startRes?.remaining_seconds) {
+            remainingSeconds = startRes.remaining_seconds
+          }
         }
       }
 
@@ -610,7 +688,11 @@ export default function StudentDashboard() {
         return
       }
 
-      // Lock attempt immediately on this device so refresh/back cannot restart
+      // Lock current attempt immediately on this device so refresh/back cannot restart
+      const currentLocalCount = Number(localStorage.getItem(`quiz_started_count_${quiz.id}_${profile.id}`) || 0)
+      const nextLocalCount = Math.max(serverUsedCount, currentLocalCount) + 1
+      localStorage.setItem(`quiz_started_count_${quiz.id}_${profile.id}`, String(nextLocalCount))
+      localStorage.setItem(`quiz_started_at_${quiz.id}_${profile.id}`, String(Date.now()))
       localStorage.setItem(`quiz_started_${quiz.id}_${profile.id}`, 'true')
       submittingRef.current = false
       quizStartedAtRef.current = Date.now()
@@ -712,17 +794,23 @@ export default function StudentDashboard() {
 
       setSubmittingQuiz(false)
       setQuizzes(prev =>
-        prev.map(q =>
-          q.id === activeQuiz.id
-            ? {
-                ...q,
-                attempted: true,
-                attemptId: submitRes.attempt_id,
-                resultRevealed: true,
-                score: scoreVal,
-              }
-            : q
-        )
+        prev.map(q => {
+          if (q.id !== activeQuiz.id) return q
+          const nextAttemptCount = (q.attemptCount ?? 0) + 1
+          const allowed = q.allowedAttempts ?? 1
+          const nextRemaining = Math.max(0, allowed - nextAttemptCount)
+          const prevBest = q.bestScore ?? 0
+          return {
+            ...q,
+            attempted: nextRemaining <= 0,
+            attemptId: submitRes.attempt_id,
+            attemptCount: nextAttemptCount,
+            remainingAttempts: nextRemaining,
+            bestScore: q.bestScore !== null && q.bestScore !== undefined ? Math.max(prevBest, scoreVal) : scoreVal,
+            resultRevealed: true,
+            score: scoreVal,
+          }
+        })
       )
 
       setQuizResult({
@@ -735,7 +823,19 @@ export default function StudentDashboard() {
         autoSubmitReason: autoReason,
         review: reviewItems,
       })
-      setProfile((prev: any) => ({ ...prev, total_score: (prev.total_score || 0) + scoreVal }))
+      const scoreGain = Math.max(0, scoreVal - (activeQuiz.bestScore ?? 0))
+      setProfile((prev: any) => ({ ...prev, total_score: (prev.total_score || 0) + scoreGain }))
+      supabase
+        .from('profiles')
+        .select('total_score')
+        .eq('id', profile.id)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data && typeof data.total_score === 'number') {
+            setProfile((prev: any) => (prev ? { ...prev, total_score: data.total_score } : prev))
+          }
+        })
+      refreshQuizzes(profile.id)
       refreshLeaderboard(profile.id)
       setQuizScreen('result')
     } catch (err: any) {
@@ -743,7 +843,7 @@ export default function StudentDashboard() {
       submittingRef.current = false
       showNotice(err?.message || 'Submission failed.')
     }
-  }, [activeQuiz, profile?.id, questions, selectedAnswers, refreshLeaderboard, showNotice])
+  }, [activeQuiz, profile?.id, questions, selectedAnswers, refreshQuizzes, refreshLeaderboard, showNotice])
 
   // Anti-cheat listeners while quiz is active: Tab switch, Fullscreen exit, Browser Back
   useEffect(() => {
@@ -1051,7 +1151,7 @@ export default function StudentDashboard() {
                 totalScore={profile?.total_score ?? 0}
                 myRank={leaderboard?.myRank ?? null}
                 weeklyWinners={leaderboard?.weeklyWinners || []}
-                playedCount={quizzes.filter(q => q.attempted).length}
+                playedCount={quizzes.filter(q => (q.attemptCount ?? 0) > 0 || q.attempted).length}
                 totalQuizzes={quizzes.length}
                 availableCount={quizzes.filter(q => !q.attempted).length}
                 currentUserId={profile?.id}
@@ -1096,11 +1196,16 @@ export default function StudentDashboard() {
                       const pastelBgs = ['bg-[#439775]/20', 'bg-[#454ADE]/20', 'bg-[#FFF07C]/25', 'bg-[#FF0F67]/20']
                       const hoverTilts = ['hover:rotate-1', 'hover:-rotate-1', 'hover:rotate-2', 'hover:-rotate-2']
                       const canPlay = !q.attempted
+                      const hasPriorAttempt = (q.attemptCount ?? 0) > 0
 
                       let badgeText = `${q.duration_minutes || 8} min • NEET CBT`
                       let subtitleText = 'Open anytime • Tap to start NEET Paper'
-                      if (q.attempted) {
-                        badgeText = q.score !== null && q.score !== undefined ? `Earned: ${q.score} Rs` : 'Submitted'
+                      if (canPlay && hasPriorAttempt) {
+                        badgeText = `Attempt ${(q.attemptCount ?? 0) + 1}/${q.allowedAttempts ?? 1} Open`
+                        subtitleText = `Extra attempt granted (${q.remainingAttempts} left) • Best: ${q.bestScore ?? 0} Rs`
+                      } else if (q.attempted) {
+                        const displayScore = q.bestScore ?? q.score
+                        badgeText = displayScore !== null && displayScore !== undefined ? `Earned: ${displayScore} Rs` : 'Submitted'
                         subtitleText = 'Already attempted • Tap to view NEET scorecard & solution'
                       }
 
@@ -1132,6 +1237,18 @@ export default function StudentDashboard() {
                           <div>
                             <h4 className="text-lg font-bold text-[#0A0A0A]">{q.title}</h4>
                             <p className="text-xs mt-1 text-[#222222]/70 font-medium">{subtitleText}</p>
+                            {canPlay && hasPriorAttempt && q.attemptId && (
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  handleOpenRevealedResult(q)
+                                }}
+                                className="mt-2.5 inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/85 hover:bg-white text-[#0A0A0A] text-[11px] font-semibold cursor-pointer transition-colors"
+                              >
+                                View Previous Scorecard
+                              </button>
+                            )}
                           </div>
                         </div>
                       )

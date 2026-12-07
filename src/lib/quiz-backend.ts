@@ -12,6 +12,10 @@ export interface StartQuizAttemptResult {
   allowed: boolean
   reason?: string
   quiz_id?: string
+  attempt_number?: number
+  used_attempts?: number
+  allowed_attempts?: number
+  remaining_attempts?: number
   server_now?: string
   effective_end_time?: string
   today_window_end?: string
@@ -261,4 +265,213 @@ export async function regradeQuizAttempts(quizId: string): Promise<{
     attempts_regraded: number
     students_updated: number
   }
+}
+
+export interface StudentAttemptRecord {
+  id: string
+  score: number
+  created_at: string
+  result_revealed: boolean
+}
+
+export interface StudentQuizAttemptSummary {
+  quiz_id: string
+  quiz_title: string
+  is_active: boolean
+  duration_minutes: number
+  quiz_created_at: string
+  used_attempts: number
+  extra_attempts: number
+  allowed_attempts: number
+  remaining_attempts: number
+  last_reset_at: string | null
+  note: string | null
+  best_score: number | null
+  attempts: StudentAttemptRecord[]
+}
+
+const isMissingExtraAttemptsMigration = (err: any) => {
+  const msg = String(err?.message || '').toLowerCase()
+  return (
+    err?.code === 'PGRST202' ||
+    err?.code === '42883' ||
+    err?.code === '42P01' ||
+    msg.includes('quiz_attempt_grants') ||
+    msg.includes('admin_get_student_quiz_attempts') ||
+    msg.includes('admin_grant_extra_attempts') ||
+    msg.includes('admin_delete_student_attempt') ||
+    msg.includes('admin_reset_student_quiz_lock') ||
+    msg.includes('admin_grant_extra_attempt_all_active')
+  )
+}
+
+function formatMigrationError(err: any): Error {
+  if (isMissingExtraAttemptsMigration(err)) {
+    return new Error(
+      'Database update required: Run supabase_extra_attempts.sql in Supabase SQL Editor first.'
+    )
+  }
+  return err instanceof Error ? err : new Error(err?.message || 'Operation failed.')
+}
+
+/**
+ * Admin-only: Fetch all quizzes with a student's attempt counts, extra attempts, and attempt history.
+ */
+export async function getStudentQuizAttempts(
+  studentId: string
+): Promise<{ rows: StudentQuizAttemptSummary[]; migrationReady: boolean }> {
+  const { data, error } = await supabase.rpc('admin_get_student_quiz_attempts', {
+    p_student_id: studentId,
+  })
+
+  if (!error) {
+    const rows: StudentQuizAttemptSummary[] = (data || []).map((row: any) => ({
+      quiz_id: row.quiz_id,
+      quiz_title: row.quiz_title || 'Untitled Test',
+      is_active: Boolean(row.is_active),
+      duration_minutes: Number(row.duration_minutes ?? 8),
+      quiz_created_at: row.quiz_created_at,
+      used_attempts: Number(row.used_attempts ?? 0),
+      extra_attempts: Number(row.extra_attempts ?? 0),
+      allowed_attempts: Number(row.allowed_attempts ?? 1),
+      remaining_attempts: Number(row.remaining_attempts ?? 0),
+      last_reset_at: row.last_reset_at ?? null,
+      note: row.note ?? null,
+      best_score: row.best_score !== null && row.best_score !== undefined ? Number(row.best_score) : null,
+      attempts: Array.isArray(row.attempts)
+        ? row.attempts.map((a: any) => ({
+            id: a.id,
+            score: Number(a.score ?? 0),
+            created_at: a.created_at,
+            result_revealed: Boolean(a.result_revealed),
+          }))
+        : [],
+    }))
+    return { rows, migrationReady: true }
+  }
+
+  if (!isMissingExtraAttemptsMigration(error)) {
+    throw error
+  }
+
+  // Fallback read-only preview if supabase_extra_attempts.sql hasn't been run yet
+  const [{ data: quizzes, error: qErr }, { data: attempts, error: aErr }] = await Promise.all([
+    supabase
+      .from('quizzes')
+      .select('id, title, is_active, duration_minutes, created_at')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('attempts')
+      .select('id, quiz_id, score, created_at, result_revealed')
+      .eq('student_id', studentId)
+      .order('created_at', { ascending: false }),
+  ])
+
+  if (qErr) throw qErr
+  if (aErr) throw aErr
+
+  const attemptsByQuiz = new Map<string, StudentAttemptRecord[]>()
+  for (const a of attempts || []) {
+    const list = attemptsByQuiz.get(a.quiz_id) || []
+    list.push({
+      id: a.id,
+      score: Number(a.score ?? 0),
+      created_at: a.created_at,
+      result_revealed: Boolean(a.result_revealed),
+    })
+    attemptsByQuiz.set(a.quiz_id, list)
+  }
+
+  const rows: StudentQuizAttemptSummary[] = (quizzes || []).map((q: any) => {
+    const list = attemptsByQuiz.get(q.id) || []
+    const best = list.length > 0 ? Math.max(...list.map(item => item.score)) : null
+    return {
+      quiz_id: q.id,
+      quiz_title: q.title || 'Untitled Test',
+      is_active: Boolean(q.is_active),
+      duration_minutes: Number(q.duration_minutes ?? 8),
+      quiz_created_at: q.created_at,
+      used_attempts: list.length,
+      extra_attempts: 0,
+      allowed_attempts: 1,
+      remaining_attempts: Math.max(0, 1 - list.length),
+      last_reset_at: null,
+      note: null,
+      best_score: best,
+      attempts: list,
+    }
+  })
+
+  return { rows, migrationReady: false }
+}
+
+/**
+ * Admin-only: Grant (+delta) or reduce (-delta) extra attempts for a student on a specific quiz.
+ */
+export async function grantStudentExtraAttempts(
+  studentId: string,
+  quizId: string,
+  delta = 1,
+  note?: string
+): Promise<{
+  success: boolean
+  extra_attempts: number
+  used_attempts: number
+  allowed_attempts: number
+  remaining_attempts: number
+}> {
+  const { data, error } = await supabase.rpc('admin_grant_extra_attempts', {
+    p_student_id: studentId,
+    p_quiz_id: quizId,
+    p_delta: delta,
+    p_note: note || null,
+  })
+  if (error) throw formatMigrationError(error)
+  return data as {
+    success: boolean
+    extra_attempts: number
+    used_attempts: number
+    allowed_attempts: number
+    remaining_attempts: number
+  }
+}
+
+/**
+ * Admin-only: Clear a student's device lock for a quiz without adding an extra attempt.
+ */
+export async function resetStudentQuizLock(studentId: string, quizId: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_reset_student_quiz_lock', {
+    p_student_id: studentId,
+    p_quiz_id: quizId,
+  })
+  if (error) throw formatMigrationError(error)
+}
+
+/**
+ * Admin-only: Delete a specific attempt row for a student and recalculate their total_score.
+ */
+export async function deleteStudentAttempt(attemptId: string): Promise<{
+  success: boolean
+  new_total_score: number
+}> {
+  const { data, error } = await supabase.rpc('admin_delete_student_attempt', {
+    p_attempt_id: attemptId,
+  })
+  if (error) throw formatMigrationError(error)
+  return data as { success: boolean; new_total_score: number }
+}
+
+/**
+ * Admin-only: Grant +delta extra attempt on all active quizzes for a student.
+ */
+export async function grantExtraAttemptAllActive(
+  studentId: string,
+  delta = 1
+): Promise<{ success: boolean; quizzes_updated: number }> {
+  const { data, error } = await supabase.rpc('admin_grant_extra_attempt_all_active', {
+    p_student_id: studentId,
+    p_delta: delta,
+  })
+  if (error) throw formatMigrationError(error)
+  return data as { success: boolean; quizzes_updated: number }
 }

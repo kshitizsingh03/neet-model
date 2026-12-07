@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { parsePastedQuestions, parseAnswerKeyText, type ParsedQuestion } from '@/lib/question-parser'
 import { CommunityMessageCard } from '@/components/CommunityMessageCard'
+import { AdminStudentModal } from '@/components/AdminStudentModal'
 import {
   fetchCommunityMessages,
   sendCommunityMessage,
@@ -112,6 +113,7 @@ export default function AdminDashboard() {
   const [studentSearch, setStudentSearch] = useState('')
   const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<string | null>(null)
   const [deletingStudentId, setDeletingStudentId] = useState<string | null>(null)
+  const [selectedStudent, setSelectedStudent] = useState<StudentWithScores | null>(null)
   const [customBonusMap, setCustomBonusMap] = useState<Record<string, { points: string; reason: string }>>({})
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
@@ -125,10 +127,10 @@ export default function AdminDashboard() {
 
   const currentTab = navItems[activeTabIdx]?.tabId || 'overview'
 
-  const showToast = (type: 'success' | 'error', text: string) => {
+  const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text })
     setTimeout(() => setToast(null), 3500)
-  }
+  }, [])
 
   useEffect(() => {
     const init = async () => {
@@ -194,7 +196,31 @@ export default function AdminDashboard() {
     } finally {
       setLoadingStudents(false)
     }
-  }, [])
+  }, [showToast])
+
+  const handleOpenRankedStudent = useCallback(async (ranked: RankedStudent) => {
+    const existing = allStudents.find(s => s.id === ranked.id)
+    if (existing) {
+      setSelectedStudent(existing)
+      return
+    }
+    setSelectedStudent({
+      id: ranked.id,
+      name: ranked.name || 'Student',
+      email: '',
+      total_score: ranked.total_score,
+      bonus_total: 0,
+      claimed_reasons: [],
+    })
+    try {
+      const list = await getAllStudentsWithScores()
+      setAllStudents(list)
+      const matched = list.find(s => s.id === ranked.id)
+      if (matched) setSelectedStudent(matched)
+    } catch {
+      // Fallback modal state already populated
+    }
+  }, [allStudents])
 
   const handleAwardBonus = async (student: StudentWithScores, pts: number, reasonText: string) => {
     if (!pts || pts <= 0) return showToast('error', 'Rs amount must be greater than 0.')
@@ -242,7 +268,7 @@ export default function AdminDashboard() {
     } finally {
       setLoadingExistingQuizzes(false)
     }
-  }, [])
+  }, [showToast])
 
   const handleOpenEditQuiz = async (quizId: string) => {
     if (editingQuizId === quizId) {
@@ -802,14 +828,18 @@ export default function AdminDashboard() {
 
                 <div className="flex flex-col gap-2.5">
                   {leaderboard.map((item) => (
-                    <div key={item.id} className="p-3.5 rounded-xl bg-white/80 flex items-center justify-between">
+                    <div
+                      key={item.id}
+                      onClick={() => handleOpenRankedStudent(item)}
+                      className="p-3.5 rounded-xl bg-white/80 hover:bg-white flex items-center justify-between cursor-pointer transition-colors"
+                    >
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-full bg-[#0A0A0A]/90 text-white flex items-center justify-center text-xs font-bold">
                           #{item.rank}
                         </div>
                         <div>
                           <p className="text-sm font-bold text-[#0A0A0A]">{item.name || 'Student'}</p>
-                          <p className="text-xs text-[#222222]/60 font-medium">Rank #{item.rank}</p>
+                          <p className="text-xs text-[#222222]/60 font-medium">Rank #{item.rank} • Tap for attempts</p>
                         </div>
                       </div>
                       <span className="text-sm font-bold text-[#454ADE]">{item.total_score} Rs</span>
@@ -858,12 +888,21 @@ export default function AdminDashboard() {
                             s.name.toLowerCase().includes(rankedSearch.trim().toLowerCase())
                           )
                           .map(student => (
-                            <div key={student.id} className="px-3.5 py-2.5 rounded-xl bg-white/75 flex items-center justify-between text-sm">
+                            <div
+                              key={student.id}
+                              onClick={() => handleOpenRankedStudent(student)}
+                              className="px-3.5 py-2.5 rounded-xl bg-white/75 hover:bg-white flex items-center justify-between text-sm cursor-pointer transition-colors"
+                            >
                               <div className="flex items-center gap-3">
                                 <span className="w-8 text-xs font-mono font-bold text-[#454ADE]">#{student.rank}</span>
                                 <span className="text-[#0A0A0A] font-semibold">{student.name}</span>
                               </div>
-                              <span className="font-bold text-[#439775]">{student.total_score} Rs</span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[11px] font-semibold text-[#454ADE] bg-[#454ADE]/10 px-2.5 py-0.5 rounded-full">
+                                  Attempts
+                                </span>
+                                <span className="font-bold text-[#439775]">{student.total_score} Rs</span>
+                              </div>
                             </div>
                           ))}
                       </div>
@@ -1564,9 +1603,12 @@ export default function AdminDashboard() {
                         return (
                           <div
                             key={student.id}
-                            className="rounded-xl p-3.5 bg-white/85 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                            className="rounded-xl p-3.5 bg-white/85 hover:bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors"
                           >
-                            <div className="min-w-0">
+                            <div
+                              onClick={() => setSelectedStudent(student)}
+                              className="min-w-0 cursor-pointer flex-1"
+                            >
                               <div className="text-sm font-bold text-[#0A0A0A] truncate">{student.name}</div>
                               <div className="text-xs text-[#222222]/60 truncate">{student.email}</div>
                               {(student.college || student.age || student.phone) && (
@@ -1591,10 +1633,18 @@ export default function AdminDashboard() {
                               )}
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
                               <span className="px-3 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-bold">
-                                {student.total_score} pts
+                                {student.total_score} Rs
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedStudent(student)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#454ADE]/15 hover:bg-[#454ADE]/25 text-[#454ADE] text-xs font-bold cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Attempts
+                              </button>
                               {isConfirming ? (
                                 <div className="flex items-center gap-1.5">
                                   <button
@@ -1736,7 +1786,10 @@ export default function AdminDashboard() {
                           className="rounded-xl p-4 bg-white/85 flex flex-col gap-3 transition-all duration-200 hover:shadow-sm"
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="min-w-0">
+                            <div
+                              onClick={() => setSelectedStudent(student)}
+                              className="min-w-0 cursor-pointer flex-1"
+                            >
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="text-sm font-bold text-[#0A0A0A] truncate">{student.name}</span>
                                 {student.bonus_total > 0 && (
@@ -1777,6 +1830,14 @@ export default function AdminDashboard() {
                               <span className="px-3 py-1.5 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-bold">
                                 {student.total_score} Rs
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedStudent(student)}
+                                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#454ADE]/15 hover:bg-[#454ADE]/25 text-[#454ADE] text-xs font-bold cursor-pointer transition-colors"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Attempts
+                              </button>
                               <button
                                 type="button"
                                 disabled={isBusy || linkedInClaimed}
@@ -1879,6 +1940,19 @@ export default function AdminDashboard() {
 
         </AnimatePresence>
       </main>
+
+      {/* Student Attempts & Profile Manager Modal */}
+      {selectedStudent && (
+        <AdminStudentModal
+          key={selectedStudent.id}
+          student={selectedStudent}
+          onClose={() => setSelectedStudent(null)}
+          onUpdated={async () => {
+            await Promise.all([loadAllStudents(), refreshAdminLeaderboard()])
+          }}
+          showToast={showToast}
+        />
+      )}
 
       {/* Floating Pill Bottom Navigation (Phone) */}
       <div className="md:hidden">
