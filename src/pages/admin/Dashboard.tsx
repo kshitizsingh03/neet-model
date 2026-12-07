@@ -16,7 +16,7 @@ import {
   Plus, Trash2, Clock, Trophy, ChevronDown, ChevronUp,
   Sparkles, ClipboardPaste, Check, RotateCcw, Search, X, GraduationCap
 } from 'lucide-react'
-import { parsePastedQuestions, type ParsedQuestion } from '@/lib/question-parser'
+import { parsePastedQuestions, parseAnswerKeyText, type ParsedQuestion } from '@/lib/question-parser'
 import { CommunityMessageCard } from '@/components/CommunityMessageCard'
 import {
   fetchCommunityMessages,
@@ -75,6 +75,7 @@ export default function AdminDashboard() {
 
   // Smart Bulk Paste & Auto-Align
   const [rawPasteText, setRawPasteText] = useState('')
+  const [bulkAnswerKeyText, setBulkAnswerKeyText] = useState('')
   const [parsedPreview, setParsedPreview] = useState<ParsedQuestion[]>([])
 
   // Existing Quizzes & Answer Key Editor
@@ -394,9 +395,29 @@ export default function AdminDashboard() {
   }
 
   // Smart Bulk Paste Handlers
+  const applyAnswerKeyToList = (list: ParsedQuestion[], keyText: string): ParsedQuestion[] => {
+    const keyMap = parseAnswerKeyText(keyText)
+    if (keyMap.size === 0) return list
+    return list.map((q, idx) => {
+      const mapped = keyMap.get(idx + 1)
+      if (mapped === undefined) return q
+      return { ...q, correct_option: mapped, answerDetected: true }
+    })
+  }
+
   const handlePasteTextChange = (value: string) => {
     setRawPasteText(value)
-    setParsedPreview(parsePastedQuestions(value))
+    const parsed = parsePastedQuestions(value)
+    setParsedPreview(applyAnswerKeyToList(parsed, bulkAnswerKeyText))
+  }
+
+  const handleBulkAnswerKeyChange = (value: string) => {
+    setBulkAnswerKeyText(value)
+    if (!value.trim()) {
+      setParsedPreview(parsePastedQuestions(rawPasteText))
+      return
+    }
+    setParsedPreview(prev => applyAnswerKeyToList(prev, value))
   }
 
   const handlePreviewCorrectToggle = (qIndex: number, optIndex: number) => {
@@ -440,7 +461,7 @@ export default function AdminDashboard() {
     if (parsedPreview.length > availableSlots) {
       showToast(
         'success',
-        `Aligned ${itemsToAdd.length} of ${parsedPreview.length} questions (15 max limit).`
+        `Aligned ${itemsToAdd.length} of ${parsedPreview.length} questions (200 max limit).`
       )
     } else if (untickedCount > 0) {
       showToast(
@@ -455,6 +476,7 @@ export default function AdminDashboard() {
     }
 
     setRawPasteText('')
+    setBulkAnswerKeyText('')
     setParsedPreview([])
   }
 
@@ -910,7 +932,7 @@ export default function AdminDashboard() {
                         Quick Paste &amp; Auto-Align
                       </span>
                       <span className="text-[11px] font-semibold text-[#222222]/65">
-                        1 or multiple questions
+                        Up to 200 questions at once
                       </span>
                     </div>
 
@@ -926,7 +948,10 @@ export default function AdminDashboard() {
                     ) : (
                       <button
                         type="button"
-                        onClick={() => handlePasteTextChange('')}
+                        onClick={() => {
+                          setBulkAnswerKeyText('')
+                          handlePasteTextChange('')
+                        }}
                         className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/85 hover:bg-white text-[#FF0F67] text-[11px] font-bold cursor-pointer transition-colors"
                       >
                         <RotateCcw className="w-3 h-3" />
@@ -936,13 +961,13 @@ export default function AdminDashboard() {
                   </div>
 
                   <p className="text-xs text-[#222222]/75 leading-relaxed">
-                    Paste your full question(s) with options (A/B/C/D, 1/2/3/4, or plain lines) together below. It will auto-align every question &amp; option so you only have to tick the right answer!
+                    Paste up to 200 NEET questions together (with <code className="font-mono">Q1..Q100</code>, Match Column, Statements, <code className="font-mono">A/B/C/D</code>, or plain lines). Everything auto-aligns so you can tick answers or paste an Answer Key!
                   </p>
 
                   <textarea
-                    rows={5}
+                    rows={6}
                     className="w-full bg-white rounded-xl px-4 py-3 text-xs sm:text-sm text-[#0A0A0A] placeholder-[#222222]/40 outline-none focus:ring-2 focus:ring-[#454ADE] resize-y font-normal select-text"
-                    placeholder={`Paste here... e.g.\nWhat is React?\nA) A database\nB) A UI library\nC) An OS\nD) A browser`}
+                    placeholder={`Paste Q1..Q100 here... e.g.\nQ1. Which statement is incorrect?\n\nOption 1\nOption 2\nOption 3\nOption 4`}
                     value={rawPasteText}
                     onChange={e => handlePasteTextChange(e.target.value)}
                   />
@@ -950,6 +975,18 @@ export default function AdminDashboard() {
                   {/* Live Aligned Preview with Instant Answer Tick */}
                   {parsedPreview.length > 0 && (
                     <div className="flex flex-col gap-3 pt-1">
+                      <div className="rounded-xl bg-white/85 p-3 border border-[#454ADE]/20 flex flex-col gap-1.5">
+                        <label className="text-[11px] font-bold uppercase text-[#454ADE]">
+                          Optional: Paste Answer Key (Auto-ticks Q1..Q{parsedPreview.length})
+                        </label>
+                        <input
+                          type="text"
+                          value={bulkAnswerKeyText}
+                          onChange={e => handleBulkAnswerKeyChange(e.target.value)}
+                          placeholder="e.g. 1.B 2.C 3.B 4.C ... or Q1:B, Q2:C"
+                          className="w-full bg-white rounded-lg px-3 py-2 text-xs text-[#0A0A0A] placeholder-[#222222]/40 border border-[#0A0A0A]/10 outline-none focus:ring-2 focus:ring-[#454ADE] select-text"
+                        />
+                      </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold text-[#0A0A0A] flex items-center gap-1.5">
                           <CheckCircle2 className="w-4 h-4 text-[#439775]" />
@@ -1058,6 +1095,25 @@ export default function AdminDashboard() {
                     </div>
                   )}
                 </div>
+
+                {/* Quick Summary & Top Publish Bar when multiple questions are loaded */}
+                {questionList.length >= 2 && (
+                  <div className="rounded-xl p-3.5 bg-[#439775]/15 border border-[#439775]/25 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs font-bold text-[#0A0A0A]">
+                      {questionList.length} Questions Ready •{' '}
+                      <span className="text-[#439775]">
+                        {questionList.filter(q => q.correct_option !== null).length}/{questionList.length} answers ticked
+                      </span>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={creatingQuiz}
+                      className="px-5 py-2 rounded-full font-bold text-xs bg-[#0A0A0A]/90 hover:bg-[#0A0A0A] text-white cursor-pointer disabled:opacity-40 transition-colors"
+                    >
+                      {creatingQuiz ? 'Publishing...' : `Publish Quiz (${questionList.length})`}
+                    </button>
+                  </div>
+                )}
 
                 {/* Dynamic Question Blocks */}
                 {questionList.map((q, qIdx) => (
