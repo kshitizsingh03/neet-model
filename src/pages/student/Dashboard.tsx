@@ -1676,7 +1676,7 @@ export default function StudentDashboard() {
             >
               <div>
                 <h2 className="text-2xl sm:text-3xl font-semibold text-[#0A0A0A]">Earned Badges &amp; Rewards</h2>
-                <p className="text-xs md:text-sm text-[#222222]/60 mt-1">Unlock certificates as your score increases</p>
+                <p className="text-xs md:text-sm text-[#222222]/60 mt-1">Unlock badges &amp; rewards as your earnings increase</p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1696,13 +1696,13 @@ export default function StudentDashboard() {
                 <div className="rounded-xl p-6 bg-[#439775]/20 hover:scale-105 hover:-rotate-2 hover:shadow-[-6px_6px_32px_8px_rgba(192,192,192,0.25)] transition-all duration-200 ease-in-out flex flex-col justify-between gap-4 min-h-[200px]">
                   <div className="flex items-center justify-between">
                     <span className="rotate-2 px-4 py-1 rounded-full bg-[#0A0A0A]/90 text-white text-xs font-semibold">
-                      {(profile?.total_score || 0) >= 100 ? 'Unlocked' : `${profile?.total_score || 0}/100 Rs`}
+                      Stay Tuned
                     </span>
                     <Sparkles className="w-6 h-6 text-[#439775] -rotate-12" />
                   </div>
                   <div>
-                    <h4 className="text-xl font-bold text-[#0A0A0A]">Course Certified</h4>
-                    <p className="text-xs text-[#222222]/70 mt-1 font-medium">Earn 100+ Rs across NEET tests</p>
+                    <h4 className="text-xl font-bold text-[#0A0A0A]">Coming Soon</h4>
+                    <p className="text-xs text-[#222222]/70 mt-1 font-medium">New rewards and milestones will be available soon</p>
                   </div>
                 </div>
               </div>

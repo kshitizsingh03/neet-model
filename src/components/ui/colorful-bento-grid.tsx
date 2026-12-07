@@ -3,7 +3,7 @@ import {
   Gift,
   Trophy,
   Crown,
-  Target,
+  Wallet,
   BookOpen,
   Zap,
   ArrowUpRight,
@@ -152,32 +152,29 @@ export const ColorfulBentoGrid = ({
           </div>
         </div>
 
-        {/* Card 3 (Butter Yellow): Your Rank */}
+        {/* Card 3 (Butter Yellow): Total Earning */}
         <div
-          onClick={(playedCount > 0 || totalScore > 0) && myRank !== null ? undefined : onOpenQuizzes}
-          className={cn(
-            "overflow-hidden md:hover:scale-105 hover:shadow-[-6px_6px_32px_8px_rgba(192,192,192,0.25)] hover:-rotate-3 transition-all duration-200 ease-in-out relative bg-[#FFF07C]/25 min-h-[210px] sm:h-[330px] rounded-xl flex flex-col items-center justify-between px-5 py-5 sm:py-6 gap-4",
-            !((playedCount > 0 || totalScore > 0) && myRank !== null) && "cursor-pointer"
-          )}
+          onClick={onOpenQuizzes}
+          className="overflow-hidden md:hover:scale-105 hover:shadow-[-6px_6px_32px_8px_rgba(192,192,192,0.25)] hover:-rotate-3 transition-all duration-200 ease-in-out relative bg-[#FFF07C]/25 min-h-[210px] sm:h-[330px] rounded-xl flex flex-col items-center justify-between px-5 py-5 sm:py-6 gap-4 cursor-pointer"
         >
           <div className="flex flex-col items-center justify-center gap-1">
             <p className="-rotate-3 mb-1 text-xs sm:text-sm font-medium text-[#0A0A0A]">
-              Global Standing
+              All-Time Rewards
             </p>
             <h3 className="-rotate-3 text-lg sm:text-2xl font-semibold text-center px-5 sm:px-6 py-2 bg-[#0A0A0A]/90 text-white rounded-full inline-flex items-center gap-2">
-              <Target className="w-4 h-4 text-[#FFF07C]" />
-              Your Rank
+              <Wallet className="w-4 h-4 text-[#FFF07C]" />
+              Total Earning
             </h3>
           </div>
 
           <div className="w-full bg-white/75 rounded-2xl p-4 sm:p-5 flex flex-col items-center justify-center gap-1">
             <span className="text-4xl sm:text-5xl font-bold text-[#0A0A0A]">
-              {(playedCount > 0 || totalScore > 0) && myRank !== null ? `#${myRank}` : "Start"}
+              {totalScore} Rs
             </span>
             <span className="text-xs font-medium text-[#222222]/60 text-center">
-              {(playedCount > 0 || totalScore > 0) && myRank !== null
-                ? `Earned: ${totalScore} Rs`
-                : "Play your first test to get ranked"}
+              {playedCount > 0 || totalScore > 0
+                ? `Across ${playedCount} test${playedCount === 1 ? "" : "s"} played`
+                : "Play your first test to start earning"}
             </span>
           </div>
         </div>
